@@ -10,14 +10,30 @@ app.use(express.json());
 const DB_PATH = path.join(__dirname, "data", "db.json");
 const ADMIN_KEY = process.env.ADMIN_KEY || "travelvibe-admin-2026";
 
-const DEFAULT_DB = {
-  rides: [
+function buildFutureSeedRides(now = Date.now()) {
+  const plusHours = (hours) => new Date(now + hours * 60 * 60 * 1000).toISOString();
+  const formatLabel = (iso) =>
+    new Date(iso).toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
+
+  const dep1 = plusHours(3);
+  const dep2 = plusHours(8);
+  const dep3 = plusHours(26);
+  const seatMap2 = buildDefaultSeatMap(850, 12);
+
+  return [
     {
-      id: "ride-1",
+      id: "seed-ride-1",
       origin: "Mumbai",
       destination: "Pune",
       stops: ["Navi Mumbai", "Lonavala"],
-      departureTime: "Today, 6:30 PM",
+      departureTime: formatLabel(dep1),
+      departureAt: dep1,
       vehicleLabel: "Private Hatchback",
       rideMode: "FUEL_TOLL_SPLIT",
       amountInr: 420,
@@ -27,27 +43,54 @@ const DEFAULT_DB = {
       autoApprove: true,
       driverName: "Rohan K.",
       verified: true,
+      status: "ACTIVE",
     },
     {
-      id: "ride-2",
-      origin: "Delhi",
-      destination: "Jaipur",
-      stops: ["Gurugram"],
-      departureTime: "Tomorrow, 7:00 AM",
-      vehicleLabel: "12-Seater Tempo Traveller",
+      id: "seed-ride-2",
+      origin: "Bengaluru",
+      destination: "Hyderabad",
+      stops: ["Anantapur", "Kurnool"],
+      departureTime: formatLabel(dep2),
+      departureAt: dep2,
+      vehicleLabel: "Commercial Traveller",
       rideMode: "PER_SEAT_TICKET",
-      amountInr: 650,
-      seatsLeft: 5,
+      amountInr: 850,
+      seatsLeft: seatMap2.flatMap((row) => row.seats).filter((s) => s.status !== "SOLD").length,
+      seatMap: seatMap2,
       genderPreference: "ANYONE",
       luggageSpace: "LOTS_OF_SPACE",
       autoApprove: true,
-      driverName: "Highway Travels",
+      driverName: "Suresh V.",
       verified: true,
+      status: "ACTIVE",
     },
-  ],
-  requests: [],
-  users: [],
-};
+    {
+      id: "seed-ride-3",
+      origin: "New Delhi",
+      destination: "Jaipur",
+      stops: ["Gurugram", "Neemrana"],
+      departureTime: formatLabel(dep3),
+      departureAt: dep3,
+      vehicleLabel: "Private Sedan",
+      rideMode: "FUEL_TOLL_SPLIT",
+      amountInr: 500,
+      seatsLeft: 1,
+      genderPreference: "ANYONE",
+      luggageSpace: "LOW_SPACE",
+      autoApprove: true,
+      driverName: "Amit S.",
+      verified: true,
+      status: "ACTIVE",
+    },
+  ];
+}
+
+function isRideUpcoming(ride, now = Date.now()) {
+  if (!ride?.departureAt) return false;
+  const depMs = new Date(ride.departureAt).getTime();
+  if (Number.isNaN(depMs)) return false;
+  return depMs > now;
+}
 
 function buildDefaultSeatMap(basePrice = 650, totalSeats = 12, layoutPreset = "TEMPO_12") {
   const rows = [];
@@ -102,8 +145,14 @@ function readDb() {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   }
   if (!fs.existsSync(DB_PATH)) {
-    fs.writeFileSync(DB_PATH, JSON.stringify(DEFAULT_DB, null, 2));
-    return structuredClone(DEFAULT_DB);
+    const initialDb = {
+      rides: buildFutureSeedRides(),
+      requests: [],
+      users: [],
+      sessions: [],
+    };
+    fs.writeFileSync(DB_PATH, JSON.stringify(initialDb, null, 2));
+    return initialDb;
   }
   const parsed = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
   let changed = false;
@@ -176,10 +225,13 @@ app.post("/api/auth/logout", (req, res) => {
 // Pan-India route search with "Currently unavailable there" status
 app.get("/api/rides", (req, res) => {
   const db = readDb();
+  const now = Date.now();
   const origin = String(req.query.origin || "").trim().toLowerCase();
   const destination = String(req.query.destination || "").trim().toLowerCase();
 
-  const matchingRides = db.rides.filter((ride) => {
+  const activeRides = (db.rides || []).filter((ride) => isRideUpcoming(ride, now));
+
+  const matchingRides = activeRides.filter((ride) => {
     const originOk =
       !origin ||
       ride.origin.toLowerCase().includes(origin) ||
@@ -194,8 +246,32 @@ app.get("/api/rides", (req, res) => {
   res.json({
     rides: matchingRides,
     status: matchingRides.length === 0 ? "CURRENTLY_UNAVAILABLE" : "AVAILABLE",
+    hiddenExpiredCount: (db.rides || []).length - activeRides.length,
   });
 });
+
+function parseFutureDeparture(body = {}) {
+  let candidate = null;
+
+  if (body.departureAt) {
+    const d = new Date(body.departureAt);
+    if (!Number.isNaN(d.getTime())) candidate = d;
+  } else if (body.departureDate) {
+    const timePart = body.departureTime || "08:00";
+    const d = new Date(`${body.departureDate}T${timePart}`);
+    if (!Number.isNaN(d.getTime())) candidate = d;
+  }
+
+  if (!candidate) {
+    return { ok: false, error: "A valid departure date and time are required." };
+  }
+
+  if (candidate.getTime() <= Date.now()) {
+    return { ok: false, error: "Departure date and time must be in the future." };
+  }
+
+  return { ok: true, iso: candidate.toISOString(), dateObj: candidate };
+}
 
 // Publish a new ride
 app.post("/api/rides", (req, res) => {
@@ -204,35 +280,64 @@ app.post("/api/rides", (req, res) => {
     origin,
     destination,
     stops = [],
+    departureDate,
     departureTime,
     vehicleLabel,
+    vehicleType,
     rideMode = "FUEL_TOLL_SPLIT",
     amountInr,
+    pricePerSeat,
     seatsLeft,
+    seatsAvailable,
     genderPreference = "ANYONE",
     luggageSpace = "ENOUGH_SPACE",
     driverName = "Verified Driver",
-  } = req.body;
+  } = req.body || {};
 
-  if (!origin || !destination || !departureTime || !vehicleLabel || !amountInr || !seatsLeft) {
+  const resolvedVehicle = String(vehicleLabel || vehicleType || "").trim();
+  const resolvedAmount = Number(amountInr ?? pricePerSeat);
+  const resolvedSeats = Number(seatsLeft ?? seatsAvailable);
+
+  if (!origin || !destination || !resolvedVehicle || !resolvedAmount || !resolvedSeats) {
     return res.status(400).json({ error: "All required ride fields must be filled." });
   }
+
+  const departureCheck = parseFutureDeparture(req.body);
+  if (!departureCheck.ok) {
+    return res.status(400).json({ error: departureCheck.error });
+  }
+  const departureAt = departureCheck.iso;
+
+  const formattedLabel =
+    departureDate && departureTime
+      ? `${departureDate} · ${departureTime}`
+      : departureTime ||
+        new Date(departureAt).toLocaleString("en-IN", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true,
+        });
 
   const newRide = {
     id: `ride-${Date.now()}`,
     origin: String(origin).trim(),
     destination: String(destination).trim(),
     stops: Array.isArray(stops) ? stops : [],
-    departureTime: String(departureTime).trim(),
-    vehicleLabel: String(vehicleLabel).trim(),
+    departureDate: String(departureDate || departureAt.slice(0, 10)),
+    departureTime: formattedLabel,
+    departureAt,
+    vehicleLabel: resolvedVehicle,
     rideMode: rideMode === "PER_SEAT_TICKET" ? "PER_SEAT_TICKET" : "FUEL_TOLL_SPLIT",
-    amountInr: Number(amountInr),
-    seatsLeft: Number(seatsLeft),
+    amountInr: resolvedAmount,
+    seatsLeft: resolvedSeats,
     genderPreference: genderPreference || "ANYONE",
     luggageSpace: luggageSpace || "ENOUGH_SPACE",
     autoApprove: (genderPreference || "ANYONE") === "ANYONE",
     driverName: String(driverName).trim(),
     verified: false,
+    status: "ACTIVE",
   };
 
   if (newRide.rideMode === "PER_SEAT_TICKET") {
@@ -252,6 +357,9 @@ app.post("/api/rides/:id/requests", (req, res) => {
   const db = readDb();
   const ride = db.rides.find((r) => r.id === req.params.id);
   if (!ride) return res.status(404).json({ error: "Ride not found" });
+  if (!isRideUpcoming(ride)) {
+    return res.status(400).json({ error: "This ride has already departed." });
+  }
 
   const seatNumbers = Array.isArray(req.body.seatNumbers) ? req.body.seatNumbers : [];
   const seatsRequested = seatNumbers.length > 0 ? seatNumbers.length : Number(req.body.seatsRequested || 1);

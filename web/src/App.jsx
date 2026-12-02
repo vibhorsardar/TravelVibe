@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { INDIA_LOCATIONS } from "./data/indiaLocations";
 
 const API_BASE = "http://localhost:4000";
 
@@ -25,9 +26,195 @@ const VEHICLE_VISUAL = {
   },
 };
 
+function isUpcomingRide(ride, currentMs = Date.now()) {
+  if (!ride?.departureAt) return false;
+  const depMs = new Date(ride.departureAt).getTime();
+  if (Number.isNaN(depMs)) return false;
+  return depMs > currentMs;
+}
+
+function getLocalDateInputValue(date = new Date()) {
+  const offsetMs = date.getTimezoneOffset() * 60 * 1000;
+  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 10);
+}
+
+function getLocalTimeInputValue(date = new Date()) {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function combineDateAndTime(dateStr, timeStr) {
+  if (!dateStr) return null;
+  const safeTime = timeStr && /^\d{2}:\d{2}$/.test(timeStr) ? timeStr : "08:00";
+  const parsed = new Date(`${dateStr}T${safeTime}`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function getDefaultDeparture() {
+  const future = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  return {
+    date: getLocalDateInputValue(future),
+    time: getLocalTimeInputValue(future),
+  };
+}
+
+function getPrefixSuggestions(query, limit = 8) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return [];
+
+  const startsWithMatches = INDIA_LOCATIONS.filter((loc) => {
+    const lower = loc.toLowerCase();
+    if (lower.startsWith(q)) return true;
+    // Also match words inside a place name like "Navi Mumbai" or "Mount Abu" when typing "mu" or "ab"
+    return lower.split(/[\s(]+/).some((part) => part.startsWith(q));
+  });
+
+  return startsWithMatches.slice(0, limit);
+}
+
+function LocationAutocomplete({
+  label,
+  placeholder,
+  value,
+  onChange,
+  autoFocus = false,
+  required = false,
+  inputStyle,
+}) {
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const containerRef = useRef(null);
+
+  const hasQuery = String(value || "").trim().length > 0;
+  const suggestions = hasQuery ? getPrefixSuggestions(value, 8) : [];
+
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  function handleSelect(item) {
+    onChange(item);
+    setActiveIndex(0);
+    setOpen(false);
+  }
+
+  function handleKeyDown(e) {
+    if (!open && hasQuery && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      setOpen(true);
+      return;
+    }
+    if (!open || !hasQuery || suggestions.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
+    } else if (e.key === "Enter" && suggestions[activeIndex]) {
+      if (suggestions[activeIndex].toLowerCase() !== String(value || "").trim().toLowerCase()) {
+        e.preventDefault();
+      }
+      handleSelect(suggestions[activeIndex]);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  }
+
+  return (
+    <div ref={containerRef} style={{ position: "relative", flex: 1, minWidth: 180 }}>
+      {label && (
+        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>{label}</div>
+      )}
+      <input
+        autoFocus={autoFocus}
+        required={required}
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onFocus={() => {
+          if (String(value || "").trim().length > 0) setOpen(true);
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setActiveIndex(0);
+          onChange(next);
+          setOpen(next.trim().length > 0);
+        }}
+        onKeyDown={handleKeyDown}
+        autoComplete="off"
+        style={{ ...inputStyle, width: "100%", boxSizing: "border-box", background: "#ffffff" }}
+      />
+
+      {open && hasQuery && suggestions.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            top: "100%",
+            left: 0,
+            right: 0,
+            zIndex: 30,
+            marginTop: 4,
+            background: "#ffffff",
+            border: "1px solid #cbd5e1",
+            borderRadius: 8,
+            boxShadow: "0 8px 20px rgba(15, 23, 42, 0.12)",
+            maxHeight: 240,
+            overflowY: "auto",
+          }}
+        >
+          {suggestions.map((item, idx) => (
+            <button
+              key={item}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleSelect(item);
+              }}
+              onMouseEnter={() => setActiveIndex(idx)}
+              style={{
+                display: "block",
+                width: "100%",
+                textAlign: "left",
+                padding: "8px 12px",
+                border: "none",
+                borderBottom: idx < suggestions.length - 1 ? "1px solid #f1f5f9" : "none",
+                background: idx === activeIndex ? "#eff6ff" : "#ffffff",
+                color: "#0f172a",
+                fontSize: 13,
+                cursor: "pointer",
+              }}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function readStoredJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
-  // Explicit Active Session & Role Lock
-  const [activeSession, setActiveSession] = useState(null); // { sessionId, role: 'passenger' | 'driver', name, phone, emergencyContact, vehicleLabel }
+  // Explicit Active Session & Role Lock (persisted across page refresh until Logout)
+  const [activeSession, setActiveSession] = useState(() =>
+    readStoredJson("travelvibe_session", null)
+  ); // { sessionId, role: 'passenger' | 'driver', name, phone, emergencyContact, vehicleLabel }
   const [guestPassengerBrowsing, setGuestPassengerBrowsing] = useState(false);
   const [loginModalRole, setLoginModalRole] = useState(null); // 'passenger' | 'driver' | null
   const [pendingRideForBooking, setPendingRideForBooking] = useState(null);
@@ -42,7 +229,11 @@ export default function App() {
   const [authError, setAuthError] = useState("");
 
   // Navigation & Trips state
-  const [activeTab, setActiveTab] = useState("feed");
+  const [activeTab, setActiveTab] = useState(() => {
+    const storedSession = readStoredJson("travelvibe_session", null);
+    if (!storedSession) return "feed";
+    return localStorage.getItem("travelvibe_active_tab") || "feed";
+  });
   const [upcomingRides, setUpcomingRides] = useState([]);
   const [pastTrips, setPastTrips] = useState([]);
   const [completingTrip, setCompletingTrip] = useState(null);
@@ -53,9 +244,16 @@ export default function App() {
   const [selectedSeats, setSelectedSeats] = useState([]);
 
   // Search & feed state
+  const [passengerRouteConfirmed, setPassengerRouteConfirmed] = useState(() => {
+    const storedSession = readStoredJson("travelvibe_session", null);
+    if (!storedSession) return false;
+    return localStorage.getItem("travelvibe_passenger_route_confirmed") === "true";
+  });
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
   const [rides, setRides] = useState([]);
+  const [backendHiddenExpiredCount, setBackendHiddenExpiredCount] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
   const [bookingRideId, setBookingRideId] = useState(null);
   const [banner, setBanner] = useState({ type: "info", text: "" });
@@ -64,7 +262,8 @@ export default function App() {
   const [newOrigin, setNewOrigin] = useState("");
   const [newDestination, setNewDestination] = useState("");
   const [stopsText, setStopsText] = useState("");
-  const [departureTime, setDepartureTime] = useState("Tomorrow, 7:00 AM");
+  const [departureDate, setDepartureDate] = useState(() => getDefaultDeparture().date);
+  const [departureTime, setDepartureTime] = useState(() => getDefaultDeparture().time);
   const [vehicleLabel, setVehicleLabel] = useState("Private Sedan");
   const [rideMode, setRideMode] = useState("FUEL_TOLL_SPLIT");
   const [amountInr, setAmountInr] = useState("450");
@@ -72,6 +271,7 @@ export default function App() {
   const [genderPreference, setGenderPreference] = useState("ANYONE");
   const [luggageSpace, setLuggageSpace] = useState("ENOUGH_SPACE");
   const [publishing, setPublishing] = useState(false);
+  const [postRideError, setPostRideError] = useState("");
 
   async function fetchRides(currentOrigin = origin, currentDestination = destination) {
     setLoading(true);
@@ -84,6 +284,8 @@ export default function App() {
       const data = await res.json();
       if (res.ok && Array.isArray(data.rides)) {
         setRides(data.rides);
+        setBackendHiddenExpiredCount(Number(data.hiddenExpiredCount || 0));
+        setNowMs(Date.now());
       }
     } catch {
       setBanner({
@@ -116,10 +318,64 @@ export default function App() {
   }, [origin, destination]);
 
   useEffect(() => {
-    if (activeTab === "upcoming" || activeTab === "past" || activeTab === "etc") {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (activeSession) {
+        localStorage.setItem("travelvibe_session", JSON.stringify(activeSession));
+      } else {
+        localStorage.removeItem("travelvibe_session");
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }, [activeSession]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("travelvibe_active_tab", activeTab);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "travelvibe_passenger_route_confirmed",
+        String(passengerRouteConfirmed)
+      );
+    } catch {
+      // Ignore storage failures
+    }
+  }, [passengerRouteConfirmed]);
+
+  useEffect(() => {
+    if (
+      activeSession?.role === "passenger" ||
+      activeTab === "upcoming" ||
+      activeTab === "past" ||
+      activeTab === "etc"
+    ) {
       loadMyTrips();
     }
-  }, [activeTab, activeSession?.phone]);
+  }, [activeTab, activeSession?.role, activeSession?.phone]);
+
+  function enterPassengerMode(asGuest = true) {
+    setGuestPassengerBrowsing(asGuest);
+    setActiveTab("feed");
+    setPassengerRouteConfirmed(false);
+  }
+
+  function handleOpenRoutePrompt() {
+    setActiveTab("feed");
+    setPassengerRouteConfirmed(false);
+  }
 
   async function handleLogout() {
     try {
@@ -130,7 +386,17 @@ export default function App() {
     setActiveSession(null);
     setGuestPassengerBrowsing(false);
     setPendingRideForBooking(null);
+    setPassengerRouteConfirmed(false);
     setActiveTab("feed");
+    setUpcomingRides([]);
+    setPastTrips([]);
+    try {
+      localStorage.removeItem("travelvibe_session");
+      localStorage.removeItem("travelvibe_active_tab");
+      localStorage.removeItem("travelvibe_passenger_route_confirmed");
+    } catch {
+      // Ignore storage failures
+    }
     setBanner({
       type: "info",
       text: "You have logged out. Choose Passenger or Driver to sign in.",
@@ -381,6 +647,13 @@ export default function App() {
       return;
     }
 
+    const selectedDeparture = combineDateAndTime(departureDate, departureTime);
+    if (!selectedDeparture || selectedDeparture.getTime() <= Date.now()) {
+      setPostRideError("Please choose a future departure date and time.");
+      return;
+    }
+    setPostRideError("");
+
     setPublishing(true);
     setBanner({ type: "info", text: "" });
 
@@ -395,7 +668,9 @@ export default function App() {
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean),
-          departureTime: departureTime.trim(),
+          departureDate,
+          departureTime,
+          departureAt: selectedDeparture.toISOString(),
           vehicleLabel: vehicleLabel.trim(),
           rideMode,
           amountInr: Number(amountInr),
@@ -412,9 +687,12 @@ export default function App() {
         return;
       }
 
+      const nextDefault = getDefaultDeparture();
       setNewOrigin("");
       setNewDestination("");
       setStopsText("");
+      setDepartureDate(nextDefault.date);
+      setDepartureTime(nextDefault.time);
       await fetchRides(origin, destination);
       setBanner({
         type: "success",
@@ -468,6 +746,8 @@ export default function App() {
     borderRadius: 8,
     border: "1px solid #d1d5db",
     fontSize: 14,
+    color: "#0f172a",
+    background: "#ffffff",
   };
 
   function SeatIcon({ status, selected, occupantGender }) {
@@ -851,7 +1131,7 @@ export default function App() {
           <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
             <button
               style={{ ...primaryBtn, padding: "12px 22px", fontSize: 15 }}
-              onClick={() => setGuestPassengerBrowsing(true)}
+              onClick={() => enterPassengerMode(true)}
             >
               Continue as Passenger
             </button>
@@ -873,6 +1153,27 @@ export default function App() {
 
   // Active view: either Driver (activeSession.role === 'driver') OR Passenger (activeSession.role === 'passenger' or guestPassengerBrowsing)
   const isDriverSession = activeSession?.role === "driver";
+  const upcomingFeedRides = (rides || []).filter((ride) => isUpcomingRide(ride, nowMs));
+  const filteredRides = upcomingFeedRides.filter((ride) => {
+    const fromQuery = origin.trim().toLowerCase();
+    const toQuery = destination.trim().toLowerCase();
+    const rideOrigin = String(ride.origin || "").toLowerCase();
+    const rideDestination = String(ride.destination || "").toLowerCase();
+    const stops = Array.isArray(ride.stops) ? ride.stops : [];
+
+    const matchesOrigin =
+      !fromQuery ||
+      rideOrigin.includes(fromQuery) ||
+      stops.some((s) => String(s).toLowerCase().includes(fromQuery));
+    const matchesDestination =
+      !toQuery ||
+      rideDestination.includes(toQuery) ||
+      stops.some((s) => String(s).toLowerCase().includes(toQuery));
+
+    return matchesOrigin && matchesDestination;
+  });
+  const totalHiddenExpiredCount =
+    backendHiddenExpiredCount + (rides.length - upcomingFeedRides.length);
 
   return (
     <main style={pageStyle}>
@@ -928,8 +1229,59 @@ export default function App() {
         </div>
       </header>
 
-      {/* Top Navigation Tabs */}
-      <nav style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+      {!isDriverSession && !passengerRouteConfirmed ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPassengerRouteConfirmed(true);
+          }}
+          style={{ ...cardStyle, maxWidth: 520, margin: "24px auto", padding: 20 }}
+        >
+          <h2 style={{ marginTop: 0, marginBottom: 6, color: "#0f172a" }}>Where are you travelling?</h2>
+          <p style={{ marginTop: 0, fontSize: 13, color: "#475569" }}>
+            Enter your source and destination to check upcoming rides along your route.
+          </p>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
+            <LocationAutocomplete
+              label="Source (From)"
+              placeholder="Type starting location (e.g. Mumbai)"
+              value={origin}
+              onChange={setOrigin}
+              autoFocus
+              inputStyle={inputStyle}
+            />
+
+            <LocationAutocomplete
+              label="Destination (To)"
+              placeholder="Type destination (e.g. Pune)"
+              value={destination}
+              onChange={setDestination}
+              inputStyle={inputStyle}
+            />
+          </div>
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="submit" style={primaryBtn}>
+              See Matching Rides
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOrigin("");
+                setDestination("");
+                setPassengerRouteConfirmed(true);
+              }}
+              style={secondaryBtn}
+            >
+              Browse All Upcoming Rides
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          {/* Top Navigation Tabs */}
+          <nav style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
         <button
           style={activeTab === "feed" ? primaryBtn : secondaryBtn}
           onClick={() => setActiveTab("feed")}
@@ -997,24 +1349,26 @@ export default function App() {
       {/* DRIVER MODE: Post-a-Ride form */}
       {isDriverSession && activeTab === "feed" && (
         <form onSubmit={handlePublishRide} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10 }}>
-          <h3 style={{ margin: 0 }}>Post a New Ride</h3>
+          <h3 style={{ margin: 0, color: "#0f172a" }}>Post a New Ride</h3>
           <p style={{ margin: 0, fontSize: 13, color: "#6b7280" }}>
             Publishing as driver: <strong>{activeSession.name}</strong> ({activeSession.phone})
           </p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input
-              required
-              placeholder="Origin anywhere in India (e.g. Nagpur)"
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+            <LocationAutocomplete
+              label="Source (From)"
+              placeholder="Type source (e.g. Mumbai)"
               value={newOrigin}
-              onChange={(e) => setNewOrigin(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
-            />
-            <input
+              onChange={setNewOrigin}
               required
-              placeholder="Destination anywhere in India (e.g. Pune)"
+              inputStyle={inputStyle}
+            />
+            <LocationAutocomplete
+              label="Destination (To)"
+              placeholder="Type destination (e.g. Pune)"
               value={newDestination}
-              onChange={(e) => setNewDestination(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
+              onChange={setNewDestination}
+              required
+              inputStyle={inputStyle}
             />
           </div>
 
@@ -1026,21 +1380,47 @@ export default function App() {
           />
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input
-              required
-              placeholder="Departure time (e.g. Tomorrow, 7:00 AM)"
-              value={departureTime}
-              onChange={(e) => setDepartureTime(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
-            />
-            <input
-              required
-              placeholder="Vehicle (e.g. Private Sedan / Tempo Traveller)"
-              value={vehicleLabel}
-              onChange={(e) => setVehicleLabel(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
-            />
+            <label style={{ flex: 1, minWidth: 160, fontSize: 12, color: "#374151", fontWeight: 500 }}>
+              Departure Date
+              <input
+                type="date"
+                min={getLocalDateInputValue()}
+                value={departureDate}
+                onChange={(e) => {
+                  setDepartureDate(e.target.value);
+                  setPostRideError("");
+                }}
+                required
+                style={{ ...inputStyle, width: "100%", marginTop: 4, boxSizing: "border-box" }}
+              />
+            </label>
+            <label style={{ flex: 1, minWidth: 140, fontSize: 12, color: "#374151", fontWeight: 500 }}>
+              Departure Time
+              <input
+                type="time"
+                min={departureDate === getLocalDateInputValue() ? getLocalTimeInputValue() : undefined}
+                value={departureTime}
+                onChange={(e) => {
+                  setDepartureTime(e.target.value);
+                  setPostRideError("");
+                }}
+                required
+                style={{ ...inputStyle, width: "100%", marginTop: 4, boxSizing: "border-box" }}
+              />
+            </label>
           </div>
+          {postRideError && (
+            <div style={{ color: "#b91c1c", background: "#fef2f2", padding: "8px 10px", borderRadius: 8, fontSize: 13 }}>
+              {postRideError}
+            </div>
+          )}
+          <input
+            required
+            placeholder="Vehicle (e.g. Private Sedan / Tempo Traveller)"
+            value={vehicleLabel}
+            onChange={(e) => setVehicleLabel(e.target.value)}
+            style={inputStyle}
+          />
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <select
@@ -1105,43 +1485,137 @@ export default function App() {
       {/* PASSENGER MODE: Ride search & feed */}
       {!isDriverSession && activeTab === "feed" && (
         <>
-          <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
-            <input
-              placeholder="From anywhere in India (e.g. Mumbai)"
-              value={origin}
-              onChange={(e) => setOrigin(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 180 }}
-            />
-            <input
-              placeholder="To anywhere in India (e.g. Pune)"
-              value={destination}
-              onChange={(e) => setDestination(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 180 }}
-            />
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ fontSize: 13, color: "#334155" }}>
+              <strong>Route:</strong> {origin.trim() || "Any Source"} →{" "}
+              {destination.trim() || "Any Destination"}
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenRoutePrompt}
+              style={{
+                ...secondaryBtn,
+                padding: "6px 12px",
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              Change Route
+            </button>
           </div>
 
-          {loading ? (
-            <p style={{ color: "#6b7280" }}>Loading rides...</p>
-          ) : rides.length === 0 ? (
-            <div style={{ ...cardStyle, borderStyle: "dashed", textAlign: "center", padding: 24 }}>
-              <strong style={{ fontSize: 16 }}>Currently unavailable there</strong>
-              <p style={{ color: "#4b5563", margin: "8px 0 14px" }}>
-                No drivers or rides are available for {origin || "any origin"} to{" "}
-                {destination || "any destination"} right now.
-              </p>
+          <div
+            style={{
+              ...cardStyle,
+              marginBottom: 14,
+              padding: 16,
+              background: "#f8fafc",
+              border: "1px solid #cbd5e1",
+            }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
+              Where are you travelling?
+            </div>
+            <div style={{ fontSize: 12, color: "#475569", marginBottom: 12 }}>
+              Enter your source and destination to check upcoming Fuel + Toll Split and Per-Seat Ticket rides.
+            </div>
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <LocationAutocomplete
+                placeholder="From (Source, e.g. Mumbai)"
+                value={origin}
+                onChange={setOrigin}
+                autoFocus
+                inputStyle={inputStyle}
+              />
               <button
-                style={secondaryBtn}
+                type="button"
+                title="Swap source and destination"
                 onClick={() => {
-                  setOrigin("");
-                  setDestination("");
+                  setOrigin(destination);
+                  setDestination(origin);
+                }}
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  cursor: "pointer",
+                  fontWeight: 600,
                 }}
               >
-                Reset Route Search
+                ⇄
               </button>
+              <LocationAutocomplete
+                placeholder="To (Destination, e.g. Pune)"
+                value={destination}
+                onChange={setDestination}
+                inputStyle={inputStyle}
+              />
+              {(origin || destination) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrigin("");
+                    setDestination("");
+                  }}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    cursor: "pointer",
+                    fontSize: 12,
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          {totalHiddenExpiredCount > 0 && (
+            <p style={{ margin: "0 0 10px", fontSize: 12, color: "#6b7280" }}>
+              {totalHiddenExpiredCount} departed ride{totalHiddenExpiredCount > 1 ? "s" : ""} automatically hidden.
+            </p>
+          )}
+
+          {loading && rides.length === 0 ? (
+            <p style={{ color: "#6b7280" }}>Loading rides...</p>
+          ) : filteredRides.length === 0 ? (
+            <div style={{ ...cardStyle, borderStyle: "dashed", textAlign: "center", padding: 24 }}>
+              <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>
+                Currently unavailable there
+              </div>
+              <div style={{ fontSize: 13, color: "#475569", marginBottom: 12 }}>
+                No upcoming drivers or rides match {origin || "your source"} to{" "}
+                {destination || "your destination"} right now.
+              </div>
+              {(origin || destination) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrigin("");
+                    setDestination("");
+                  }}
+                  style={secondaryBtn}
+                >
+                  Reset Route Search
+                </button>
+              )}
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {rides.map((ride) => {
+              {filteredRides.map((ride) => {
                 const modeKey =
                   ride.rideMode === "PER_SEAT_TICKET"
                     ? "Per-Seat Ticket"
@@ -1576,6 +2050,8 @@ export default function App() {
             segregated. Log out before switching roles.
           </p>
         </section>
+      )}
+        </>
       )}
 
       {/* Completion Modal */}
