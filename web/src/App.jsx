@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { INDIA_LOCATIONS } from "./data/indiaLocations";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  formatPlaceMeta,
+  getCachedIndiaPlaces,
+  loadAllIndiaPlaces,
+  searchPlacesByPrefix,
+} from "./data/indiaPlacesLoader";
+import { VEHICLE_TYPES } from "./data/vehicleTypes";
+import { CAR_CATALOG, loadIndiaCarCatalog } from "./data/carModels";
+import { suggestIntermediateStops } from "./utils/routeHalts";
 
 const API_BASE = "http://localhost:4000";
 
@@ -33,6 +41,23 @@ function isUpcomingRide(ride, currentMs = Date.now()) {
   return depMs > currentMs;
 }
 
+function getPastTripItems(trips = []) {
+  return (trips || []).filter((trip) => {
+    const status = String(trip.status || "").toUpperCase();
+    const isCancelled =
+      status === "CANCELLED" ||
+      status === "CANCELED" ||
+      Boolean(trip.cancelledAt);
+    const didBoard =
+      Boolean(trip.boarded) ||
+      status === "BOARDED" ||
+      status === "COMPLETED";
+
+    // Show cancelled rides (marked as cancelled) or rides that were actually boarded/completed
+    return isCancelled || didBoard;
+  });
+}
+
 function getLocalDateInputValue(date = new Date()) {
   const offsetMs = date.getTimezoneOffset() * 60 * 1000;
   return new Date(date.getTime() - offsetMs).toISOString().slice(0, 10);
@@ -59,20 +84,6 @@ function getDefaultDeparture() {
   };
 }
 
-function getPrefixSuggestions(query, limit = 8) {
-  const q = String(query || "").trim().toLowerCase();
-  if (!q) return [];
-
-  const startsWithMatches = INDIA_LOCATIONS.filter((loc) => {
-    const lower = loc.toLowerCase();
-    if (lower.startsWith(q)) return true;
-    // Also match words inside a place name like "Navi Mumbai" or "Mount Abu" when typing "mu" or "ab"
-    return lower.split(/[\s(]+/).some((part) => part.startsWith(q));
-  });
-
-  return startsWithMatches.slice(0, limit);
-}
-
 function LocationAutocomplete({
   label,
   placeholder,
@@ -81,13 +92,33 @@ function LocationAutocomplete({
   autoFocus = false,
   required = false,
   inputStyle,
+  allPlaces: externalPlaces,
+  onEnsurePlaces,
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [internalPlaces, setInternalPlaces] = useState(() => getCachedIndiaPlaces());
   const containerRef = useRef(null);
 
+  const allPlaces = externalPlaces || internalPlaces;
   const hasQuery = String(value || "").trim().length > 0;
-  const suggestions = hasQuery ? getPrefixSuggestions(value, 8) : [];
+  const suggestions = hasQuery ? searchPlacesByPrefix(allPlaces, value, 12) : [];
+
+  useEffect(() => {
+    if (!hasQuery) return;
+    let active = true;
+    loadAllIndiaPlaces().then((list) => {
+      if (!active) return;
+      if (onEnsurePlaces) {
+        onEnsurePlaces(list);
+      } else {
+        setInternalPlaces(list);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [hasQuery, onEnsurePlaces]);
 
   useEffect(() => {
     function handleOutsideClick(e) {
@@ -99,18 +130,20 @@ function LocationAutocomplete({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  function handleSelect(item) {
-    onChange(item);
+  function handleSelect(label) {
+    onChange(label);
     setActiveIndex(0);
     setOpen(false);
   }
 
   function handleKeyDown(e) {
-    if (!open && hasQuery && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    if (!hasQuery || suggestions.length === 0) return;
+
+    if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       setOpen(true);
       return;
     }
-    if (!open || !hasQuery || suggestions.length === 0) return;
+    if (!open) return;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -119,10 +152,14 @@ function LocationAutocomplete({
       e.preventDefault();
       setActiveIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
     } else if (e.key === "Enter" && suggestions[activeIndex]) {
-      if (suggestions[activeIndex].toLowerCase() !== String(value || "").trim().toLowerCase()) {
+      const chosenLabel =
+        typeof suggestions[activeIndex] === "string"
+          ? suggestions[activeIndex]
+          : suggestions[activeIndex].name;
+      if (chosenLabel.toLowerCase() !== String(value || "").trim().toLowerCase()) {
         e.preventDefault();
       }
-      handleSelect(suggestions[activeIndex]);
+      handleSelect(chosenLabel);
     } else if (e.key === "Escape") {
       setOpen(false);
     }
@@ -170,30 +207,257 @@ function LocationAutocomplete({
             overflowY: "auto",
           }}
         >
-          {suggestions.map((item, idx) => (
-            <button
-              key={item}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                handleSelect(item);
-              }}
-              onMouseEnter={() => setActiveIndex(idx)}
+          {suggestions.map((place, idx) => {
+            const labelText = typeof place === "string" ? place : place.name;
+            const stateName = typeof place === "object" ? place.state || place.s || "" : "";
+            const metaText =
+              typeof place === "object" ? formatPlaceMeta(place) : "";
+
+            return (
+              <button
+                key={`${labelText}-${stateName}-${idx}`}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelect(labelText);
+                }}
+                onMouseEnter={() => setActiveIndex(idx)}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "8px 12px",
+                  border: "none",
+                  borderBottom: idx < suggestions.length - 1 ? "1px solid #f1f5f9" : "none",
+                  background: idx === activeIndex ? "#eff6ff" : "#ffffff",
+                  color: "#0f172a",
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                <span style={{ fontWeight: 600 }}>{labelText}</span>
+                {metaText && (
+                  <span style={{ fontSize: 11, color: "#64748b", whiteSpace: "nowrap" }}>
+                    {metaText}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HaltStopsPicker({ allPlaces, onEnsurePlaces, value, onChange, inputStyle }) {
+  const [haltQuery, setHaltQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const containerRef = useRef(null);
+
+  const hasQuery = haltQuery.trim().length > 0;
+  const matches = hasQuery ? searchPlacesByPrefix(allPlaces, haltQuery, 10) : [];
+
+  const selectedStops = String(value || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  useEffect(() => {
+    if (!hasQuery) return;
+    let active = true;
+    loadAllIndiaPlaces().then((list) => {
+      if (active && onEnsurePlaces) onEnsurePlaces(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [hasQuery, onEnsurePlaces]);
+
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  function addStop(placeName) {
+    const cleanName = String(placeName || "").trim();
+    if (!cleanName) return;
+
+    const exists = selectedStops.some(
+      (s) => s.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (!exists) {
+      onChange([...selectedStops, cleanName].join(", "));
+    }
+    setHaltQuery("");
+    setActiveIndex(0);
+    setOpen(false);
+  }
+
+  function removeStop(stopToRemove) {
+    const next = selectedStops.filter(
+      (s) => s.toLowerCase() !== stopToRemove.toLowerCase()
+    );
+    onChange(next.join(", "));
+  }
+
+  function handleKeyDown(e) {
+    if (!hasQuery || matches.length === 0) {
+      if (e.key === "Enter" && haltQuery.trim()) {
+        e.preventDefault();
+        addStop(haltQuery.trim());
+      } else if (e.key === "Escape") {
+        setOpen(false);
+      }
+      return;
+    }
+
+    if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      setOpen(true);
+      return;
+    }
+    if (!open) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % matches.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev - 1 + matches.length) % matches.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const chosen = matches[activeIndex] || matches[0];
+      addStop(chosen ? chosen.name : haltQuery.trim());
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  }
+
+  return (
+    <div ref={containerRef} style={{ position: "relative", marginBottom: 4 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+        Optional Halts / Stops
+      </div>
+      <input
+        type="text"
+        value={haltQuery}
+        placeholder="Search any Indian city or sub-district for halts (e.g. Shirur, Panvel, Baramati)..."
+        onFocus={() => {
+          if (hasQuery) setOpen(true);
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setHaltQuery(next);
+          setActiveIndex(0);
+          setOpen(next.trim().length > 0);
+        }}
+        onKeyDown={handleKeyDown}
+        autoComplete="off"
+        style={{ ...inputStyle, width: "100%", boxSizing: "border-box", background: "#ffffff" }}
+      />
+
+      {open && hasQuery && matches.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            top: "100%",
+            left: 0,
+            right: 0,
+            zIndex: 35,
+            marginTop: 4,
+            background: "#ffffff",
+            border: "1px solid #cbd5e1",
+            borderRadius: 8,
+            boxShadow: "0 10px 24px rgba(15, 23, 42, 0.14)",
+            maxHeight: 260,
+            overflowY: "auto",
+          }}
+        >
+          {matches.map((place, idx) => {
+            const name = place.name || place.n;
+            const state = place.state || place.s || "";
+            const metaText = formatPlaceMeta(place);
+
+            return (
+              <button
+                key={`${name}-${state}-${idx}`}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  addStop(name);
+                }}
+                onMouseEnter={() => setActiveIndex(idx)}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "9px 12px",
+                  border: "none",
+                  borderBottom: idx < matches.length - 1 ? "1px solid #f1f5f9" : "none",
+                  background: idx === activeIndex ? "#eff6ff" : "#ffffff",
+                  color: "#0f172a",
+                  cursor: "pointer",
+                }}
+              >
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{name}</span>
+                {metaText && (
+                  <span style={{ fontSize: 11, color: "#64748b", whiteSpace: "nowrap" }}>
+                    {metaText}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedStops.length > 0 && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+          {selectedStops.map((stop) => (
+            <span
+              key={stop}
               style={{
-                display: "block",
-                width: "100%",
-                textAlign: "left",
-                padding: "8px 12px",
-                border: "none",
-                borderBottom: idx < suggestions.length - 1 ? "1px solid #f1f5f9" : "none",
-                background: idx === activeIndex ? "#eff6ff" : "#ffffff",
-                color: "#0f172a",
-                fontSize: 13,
-                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "4px 10px",
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 600,
+                background: "#0f172a",
+                color: "#ffffff",
               }}
             >
-              {item}
-            </button>
+              {stop}
+              <button
+                type="button"
+                onClick={() => removeStop(stop)}
+                aria-label={`Remove ${stop}`}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "#ffffff",
+                  cursor: "pointer",
+                  fontWeight: 700,
+                  padding: 0,
+                  lineHeight: 1,
+                }}
+              >
+                ×
+              </button>
+            </span>
           ))}
         </div>
       )}
@@ -208,6 +472,218 @@ function readStoredJson(key, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function AnimatedVehiclePreview({ company, model, visual, seats, vehicleType }) {
+  const palette = {
+    hatchback: { body: "#2563eb", accent: "#93c5fd" },
+    wagon: { body: "#0d9488", accent: "#99f6e4" },
+    sedan: { body: "#4f46e5", accent: "#c7d2fe" },
+    coupe: { body: "#be123c", accent: "#fecdd3" },
+    suv: { body: "#ea580c", accent: "#fed7aa" },
+    muv: { body: "#7c3aed", accent: "#ddd6fe" },
+    traveller: { body: "#059669", accent: "#a7f3d0" },
+  }[visual] || { body: "#2563eb", accent: "#bfdbfe" };
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 14,
+        background: "linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)",
+        border: "1px solid #dbeafe",
+        borderRadius: 12,
+        padding: "10px 14px",
+        marginBottom: 8,
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: "#1d4ed8", textTransform: "uppercase" }}>
+          Selected Vehicle
+        </div>
+        <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", marginTop: 2 }}>
+          {company} {model}
+        </div>
+        <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+          {vehicleType} · {Number(seats) || 0} open seat{Number(seats) === 1 ? "" : "s"}
+        </div>
+      </div>
+
+      <svg width="136" height="62" viewBox="0 0 136 62" fill="none" style={{ flexShrink: 0 }}>
+        <line
+          x1="4"
+          y1="54"
+          x2="132"
+          y2="54"
+          stroke="#94a3b8"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          className="tv-road-dashes"
+        />
+
+        <g className="tv-vehicle-glide">
+          {visual === "traveller" ? (
+            <>
+              <rect x="14" y="14" width="104" height="30" rx="7" fill={palette.body} />
+              <rect x="22" y="20" width="22" height="11" rx="2" fill={palette.accent} />
+              <rect x="48" y="20" width="22" height="11" rx="2" fill={palette.accent} />
+              <rect x="74" y="20" width="22" height="11" rx="2" fill={palette.accent} />
+              <path d="M100 20H112L115 31H100V20Z" fill={palette.accent} />
+            </>
+          ) : visual === "suv" || visual === "muv" ? (
+            <>
+              <path
+                d="M16 42H118V32C118 28 113 26 104 25L90 15H34L22 26C18 27 16 30 16 34V42Z"
+                fill={palette.body}
+              />
+              <path d="M38 19H62V27H29L38 19Z" fill={palette.accent} />
+              <path d="M66 19H87L96 27H66V19Z" fill={palette.accent} />
+            </>
+          ) : visual === "sedan" ? (
+            <>
+              <path
+                d="M14 42H122V33C122 29 116 27 102 26L84 16H45L29 26C19 27 14 30 14 35V42Z"
+                fill={palette.body}
+              />
+              <path d="M47 19H64V27H36L47 19Z" fill={palette.accent} />
+              <path d="M68 19H82L92 27H68V19Z" fill={palette.accent} />
+            </>
+          ) : (
+            <>
+              <path
+                d="M20 42H116V33C116 29 111 27 98 26L82 16H36L24 27C21 29 20 32 20 35V42Z"
+                fill={palette.body}
+              />
+              <path d="M39 19H60V27H30L39 19Z" fill={palette.accent} />
+              <path d="M64 19H80L89 27H64V19Z" fill={palette.accent} />
+            </>
+          )}
+
+          <circle cx="38" cy="43" r="8" fill="#0f172a" />
+          <circle cx="38" cy="43" r="3.5" fill="#e2e8f0" />
+          <circle cx="96" cy="43" r="8" fill="#0f172a" />
+          <circle cx="96" cy="43" r="3.5" fill="#e2e8f0" />
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+function PublishedRideConfirmation({ ride, onPostAnother, onViewFeed }) {
+  if (!ride) return null;
+
+  const modeLabel =
+    ride.rideMode === "PER_SEAT_TICKET" ? "Per-Seat Ticket" : "Fuel + Toll Split";
+  const fare = ride.amountInr ?? ride.pricePerSeat ?? 0;
+  const openSeats = ride.seatsLeft ?? ride.seatsAvailable ?? 0;
+  const luggageLabel = LUGGAGE_TEXT[ride.luggageSpace] || ride.luggageSpace || "Enough space";
+
+  return (
+    <div
+      style={{
+        background: "#ffffff",
+        color: "#0f172a",
+        borderRadius: 16,
+        padding: "28px 22px",
+        textAlign: "center",
+        boxShadow: "0 12px 30px rgba(15, 23, 42, 0.14)",
+        border: "1px solid #dcfce7",
+        maxWidth: 540,
+        margin: "12px auto",
+      }}
+    >
+      <div
+        className="tv-check-circle"
+        style={{
+          width: 68,
+          height: 68,
+          borderRadius: "50%",
+          background: "#dcfce7",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          margin: "0 auto 14px",
+        }}
+      >
+        <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+          <path
+            className="tv-check-path"
+            d="M8.5 18.5L15.2 25.2L27.5 11.5"
+            stroke="#16a34a"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+
+      <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 700, color: "#0f172a" }}>
+        Your ride is published
+      </h2>
+      <p style={{ margin: "0 0 16px", fontSize: 14, color: "#475569" }}>
+        <strong>{ride.origin}</strong> → <strong>{ride.destination}</strong> is now live for passengers.
+      </p>
+
+      <div
+        style={{
+          background: "#f8fafc",
+          border: "1px solid #e2e8f0",
+          borderRadius: 10,
+          padding: "12px 14px",
+          fontSize: 13,
+          color: "#334155",
+          marginBottom: 20,
+          textAlign: "left",
+        }}
+      >
+        <div><strong>Departure:</strong> {ride.departureTime}</div>
+        {(ride.carCompany || ride.carModel) && (
+          <div>
+            <strong>Vehicle:</strong> {[ride.carCompany, ride.carModel].filter(Boolean).join(" ")} ({ride.vehicleLabel || ride.vehicleType})
+          </div>
+        )}
+        <div><strong>Mode &amp; Share/Fare:</strong> {modeLabel} · ₹{fare}/seat</div>
+        <div><strong>Open Seats:</strong> {openSeats} · <strong>Luggage:</strong> {luggageLabel}</div>
+      </div>
+
+      <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          onClick={onPostAnother}
+          style={{
+            padding: "10px 16px",
+            borderRadius: 10,
+            border: "none",
+            background: "#0f172a",
+            color: "#ffffff",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          Post Another Ride
+        </button>
+        {onViewFeed && (
+          <button
+            type="button"
+            onClick={onViewFeed}
+            style={{
+              padding: "10px 16px",
+              borderRadius: 10,
+              border: "1px solid #cbd5e1",
+              background: "#ffffff",
+              color: "#0f172a",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            View Live Feed
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
@@ -259,19 +735,49 @@ export default function App() {
   const [banner, setBanner] = useState({ type: "info", text: "" });
 
   // Driver Post-a-Ride form state
+  const [carCatalog, setCarCatalog] = useState(CAR_CATALOG);
+  const companyNames = Object.keys(carCatalog);
+  const defaultCompany = companyNames[0];
+  const defaultModelMeta = carCatalog[defaultCompany][0];
   const [newOrigin, setNewOrigin] = useState("");
   const [newDestination, setNewDestination] = useState("");
   const [stopsText, setStopsText] = useState("");
   const [departureDate, setDepartureDate] = useState(() => getDefaultDeparture().date);
   const [departureTime, setDepartureTime] = useState(() => getDefaultDeparture().time);
-  const [vehicleLabel, setVehicleLabel] = useState("Private Sedan");
+  const [carCompany, setCarCompany] = useState(defaultCompany);
+  const [carModel, setCarModel] = useState(defaultModelMeta.model);
+  const [vehicleType, setVehicleType] = useState(defaultModelMeta.vehicleType);
   const [rideMode, setRideMode] = useState("FUEL_TOLL_SPLIT");
   const [amountInr, setAmountInr] = useState("450");
-  const [seatsLeft, setSeatsLeft] = useState("3");
+  const [seatsAvailable, setSeatsAvailable] = useState(defaultModelMeta.defaultSeats);
+  const [seatWarning, setSeatWarning] = useState("");
   const [genderPreference, setGenderPreference] = useState("ANYONE");
   const [luggageSpace, setLuggageSpace] = useState("ENOUGH_SPACE");
   const [publishing, setPublishing] = useState(false);
   const [postRideError, setPostRideError] = useState("");
+  const [publishedRide, setPublishedRide] = useState(null);
+  const [suggestedStops, setSuggestedStops] = useState([]);
+  const [stopsSource, setStopsSource] = useState("none");
+  const [loadingStops, setLoadingStops] = useState(false);
+  const [allPlaces, setAllPlaces] = useState(() => getCachedIndiaPlaces());
+
+  const handlePlacesLoaded = useCallback((list) => {
+    if (Array.isArray(list) && list.length > 0) {
+      setAllPlaces((prev) => (prev === list ? prev : list));
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadIndiaCarCatalog().then((loaded) => {
+      if (active && loaded && typeof loaded === "object") {
+        setCarCatalog(loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function fetchRides(currentOrigin = origin, currentDestination = destination) {
     setLoading(true);
@@ -306,8 +812,10 @@ export default function App() {
       const res = await fetch(`${API_BASE}/api/me/trips?${params.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
-      setUpcomingRides(data.upcomingRides || []);
-      setPastTrips(data.pastTrips || []);
+      const rawUpcoming = data.upcomingRides || [];
+      const rawPast = data.pastTrips || [];
+      setUpcomingRides(rawUpcoming);
+      setPastTrips(getPastTripItems(rawPast));
     } catch {
       // Keep current list if backend is unreachable
     }
@@ -366,6 +874,44 @@ export default function App() {
     }
   }, [activeTab, activeSession?.role, activeSession?.phone]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (!newOrigin.trim() || !newDestination.trim()) {
+        setSuggestedStops([]);
+        setStopsSource("none");
+        setLoadingStops(false);
+        return;
+      }
+      setLoadingStops(true);
+      const result = await suggestIntermediateStops(newOrigin, newDestination);
+      if (!cancelled) {
+        setSuggestedStops(result.stops);
+        setStopsSource(result.source);
+        setLoadingStops(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [newOrigin, newDestination]);
+
+  function toggleSuggestedStop(stopName) {
+    const currentList = String(stopsText || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const exists = currentList.some((s) => s.toLowerCase() === stopName.toLowerCase());
+    const nextList = exists
+      ? currentList.filter((s) => s.toLowerCase() !== stopName.toLowerCase())
+      : [...currentList, stopName];
+
+    setStopsText(nextList.join(", "));
+  }
+
   function enterPassengerMode(asGuest = true) {
     setGuestPassengerBrowsing(asGuest);
     setActiveTab("feed");
@@ -387,6 +933,7 @@ export default function App() {
     setGuestPassengerBrowsing(false);
     setPendingRideForBooking(null);
     setPassengerRouteConfirmed(false);
+    setPublishedRide(null);
     setActiveTab("feed");
     setUpcomingRides([]);
     setPastTrips([]);
@@ -640,6 +1187,102 @@ export default function App() {
     }
   }
 
+  const modelsForCompany = carCatalog[carCompany] || [];
+
+  const selectedModelMeta =
+    modelsForCompany.find((m) => m.model === carModel) ||
+    modelsForCompany[0] || {
+      model: carModel,
+      vehicleType: "Private Sedan",
+      totalSeats: 5,
+      defaultSeats: 3,
+      visual: "sedan",
+    };
+
+  function getTotalVehicleSeats(modelMeta, currentVehicleType) {
+    if (modelMeta?.totalSeats && modelMeta.vehicleType === currentVehicleType) {
+      return modelMeta.totalSeats;
+    }
+    const typeEntry = VEHICLE_TYPES.find((v) => v.label === currentVehicleType);
+    if (typeEntry?.maxSeats) {
+      return typeEntry.maxSeats + 1;
+    }
+    return 5;
+  }
+
+  const totalVehicleSeats = getTotalVehicleSeats(selectedModelMeta, vehicleType);
+  const maxPassengerSeats = Math.max(1, totalVehicleSeats - 1);
+
+  function handleCompanyChange(nextCompany) {
+    setCarCompany(nextCompany);
+    const firstModel = (carCatalog[nextCompany] || [])[0];
+    if (firstModel) {
+      const nextTotal = getTotalVehicleSeats(firstModel, firstModel.vehicleType);
+      const nextMax = Math.max(1, nextTotal - 1);
+      setCarModel(firstModel.model);
+      setVehicleType(firstModel.vehicleType);
+      setSeatsAvailable(Math.min(firstModel.defaultSeats, nextMax));
+      setSeatWarning("");
+    }
+  }
+
+  function handleModelChange(nextModel) {
+    setCarModel(nextModel);
+    const meta = (carCatalog[carCompany] || []).find((m) => m.model === nextModel);
+    if (meta) {
+      const nextTotal = getTotalVehicleSeats(meta, meta.vehicleType);
+      const nextMax = Math.max(1, nextTotal - 1);
+      setVehicleType(meta.vehicleType);
+      setSeatsAvailable(Math.min(meta.defaultSeats, nextMax));
+      setSeatWarning("");
+    }
+  }
+
+  function handleVehicleTypeChange(nextType) {
+    setVehicleType(nextType);
+    const found = VEHICLE_TYPES.find((v) => v.label === nextType);
+    const nextTotal = getTotalVehicleSeats(selectedModelMeta, nextType);
+    const nextMax = Math.max(1, nextTotal - 1);
+    if (Number(seatsAvailable) > nextMax) {
+      setSeatsAvailable(nextMax);
+      setSeatWarning(
+        `Your car capacity is max ${nextTotal} (1 seat reserved for driver, so max ${nextMax} available seats).`
+      );
+      return;
+    }
+    setSeatWarning("");
+    if (found) {
+      setSeatsAvailable(Math.min(found.defaultSeats, nextMax));
+    }
+  }
+
+  function handleAvailableSeatsChange(rawValue) {
+    if (rawValue === "") {
+      setSeatsAvailable("");
+      setSeatWarning("At least 1 available passenger seat is required.");
+      return;
+    }
+    const numeric = Number(rawValue);
+    if (Number.isNaN(numeric)) return;
+
+    if (numeric > maxPassengerSeats) {
+      setSeatWarning(
+        `Your car capacity is max ${totalVehicleSeats} (1 seat reserved for driver, so max ${maxPassengerSeats} available seats).`
+      );
+      setSeatsAvailable(maxPassengerSeats);
+      return;
+    }
+
+    if (numeric < 1) {
+      setSeatWarning("At least 1 available passenger seat is required.");
+      setSeatsAvailable(1);
+      return;
+    }
+
+    setSeatWarning("");
+    setSeatsAvailable(numeric);
+  }
+
   async function handlePublishRide(e) {
     e.preventDefault();
     if (activeSession?.role !== "driver") {
@@ -650,6 +1293,21 @@ export default function App() {
     const selectedDeparture = combineDateAndTime(departureDate, departureTime);
     if (!selectedDeparture || selectedDeparture.getTime() <= Date.now()) {
       setPostRideError("Please choose a future departure date and time.");
+      return;
+    }
+
+    const numericSeats = Number(seatsAvailable);
+    if (!seatsAvailable || Number.isNaN(numericSeats) || numericSeats < 1) {
+      const msg = "At least 1 available passenger seat is required.";
+      setSeatWarning(msg);
+      setPostRideError(msg);
+      return;
+    }
+    if (numericSeats > maxPassengerSeats) {
+      const msg = `Your car capacity is max ${totalVehicleSeats} (1 seat reserved for driver, so max ${maxPassengerSeats} available seats).`;
+      setSeatWarning(msg);
+      setPostRideError(msg);
+      setSeatsAvailable(maxPassengerSeats);
       return;
     }
     setPostRideError("");
@@ -671,10 +1329,15 @@ export default function App() {
           departureDate,
           departureTime,
           departureAt: selectedDeparture.toISOString(),
-          vehicleLabel: vehicleLabel.trim(),
+          carCompany,
+          carModel: selectedModelMeta.model,
+          vehicleType: vehicleType.trim(),
+          vehicleLabel: vehicleType.trim(),
           rideMode,
           amountInr: Number(amountInr),
-          seatsLeft: Number(seatsLeft),
+          seatsAvailable: Number(seatsAvailable),
+          seatsLeft: Number(seatsAvailable),
+          totalSeats: Number(seatsAvailable),
           genderPreference,
           luggageSpace,
           driverName: activeSession.name.trim() || "Verified Driver",
@@ -693,6 +1356,7 @@ export default function App() {
       setStopsText("");
       setDepartureDate(nextDefault.date);
       setDepartureTime(nextDefault.time);
+      setPublishedRide(data.ride || null);
       await fetchRides(origin, destination);
       setBanner({
         type: "success",
@@ -1250,6 +1914,8 @@ export default function App() {
               onChange={setOrigin}
               autoFocus
               inputStyle={inputStyle}
+              allPlaces={allPlaces}
+              onEnsurePlaces={handlePlacesLoaded}
             />
 
             <LocationAutocomplete
@@ -1258,6 +1924,8 @@ export default function App() {
               value={destination}
               onChange={setDestination}
               inputStyle={inputStyle}
+              allPlaces={allPlaces}
+              onEnsurePlaces={handlePlacesLoaded}
             />
           </div>
 
@@ -1284,7 +1952,10 @@ export default function App() {
           <nav style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
         <button
           style={activeTab === "feed" ? primaryBtn : secondaryBtn}
-          onClick={() => setActiveTab("feed")}
+          onClick={() => {
+            setActiveTab("feed");
+            setPublishedRide(null);
+          }}
         >
           {isDriverSession ? "Post a Ride" : "Find Rides"}
         </button>
@@ -1308,13 +1979,19 @@ export default function App() {
 
         <button
           style={activeTab === "account" ? primaryBtn : secondaryBtn}
-          onClick={() => setActiveTab("account")}
+          onClick={() => {
+            setActiveTab("account");
+            setPublishedRide(null);
+          }}
         >
           Account
         </button>
         <button
           style={activeTab === "etc" ? primaryBtn : secondaryBtn}
-          onClick={() => setActiveTab("etc")}
+          onClick={() => {
+            setActiveTab("etc");
+            setPublishedRide(null);
+          }}
         >
           Etc.
         </button>
@@ -1346,13 +2023,23 @@ export default function App() {
         </div>
       )}
 
-      {/* DRIVER MODE: Post-a-Ride form */}
+      {/* DRIVER MODE: Post-a-Ride form or Confirmation */}
       {isDriverSession && activeTab === "feed" && (
+        publishedRide ? (
+          <PublishedRideConfirmation
+            ride={publishedRide}
+            onPostAnother={() => {
+              setPublishedRide(null);
+              setBanner({ type: "info", text: "" });
+            }}
+          />
+        ) : (
         <form onSubmit={handlePublishRide} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ margin: 0, color: "#0f172a" }}>Post a New Ride</h3>
           <p style={{ margin: 0, fontSize: 13, color: "#6b7280" }}>
             Publishing as driver: <strong>{activeSession.name}</strong> ({activeSession.phone})
           </p>
+
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
             <LocationAutocomplete
               label="Source (From)"
@@ -1361,6 +2048,8 @@ export default function App() {
               onChange={setNewOrigin}
               required
               inputStyle={inputStyle}
+              allPlaces={allPlaces}
+              onEnsurePlaces={handlePlacesLoaded}
             />
             <LocationAutocomplete
               label="Destination (To)"
@@ -1369,15 +2058,58 @@ export default function App() {
               onChange={setNewDestination}
               required
               inputStyle={inputStyle}
+              allPlaces={allPlaces}
+              onEnsurePlaces={handlePlacesLoaded}
             />
           </div>
 
-          <input
-            placeholder="Optional halts/stops (comma-separated, e.g. Wardha, Amravati)"
+          <HaltStopsPicker
+            allPlaces={allPlaces}
+            onEnsurePlaces={handlePlacesLoaded}
             value={stopsText}
-            onChange={(e) => setStopsText(e.target.value)}
-            style={inputStyle}
+            onChange={setStopsText}
+            inputStyle={inputStyle}
           />
+
+          {newOrigin.trim() && newDestination.trim() && (loadingStops || suggestedStops.length > 0) && (
+            <div style={{ marginTop: -2, marginBottom: 4 }}>
+              <div style={{ fontSize: 11, color: "#475569", marginBottom: 5 }}>
+                {loadingStops
+                  ? "Analyzing route for intermediate stops..."
+                  : stopsSource === "google_maps"
+                  ? "Google Maps route halts (tap to add/remove):"
+                  : "Suggested highway halts along this route (tap to add/remove):"}
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {suggestedStops.map((stop) => {
+                  const selected = String(stopsText || "")
+                    .split(",")
+                    .map((s) => s.trim().toLowerCase())
+                    .includes(stop.toLowerCase());
+
+                  return (
+                    <button
+                      key={stop}
+                      type="button"
+                      onClick={() => toggleSuggestedStop(stop)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        border: selected ? "1px solid #0f172a" : "1px solid #cbd5e1",
+                        background: selected ? "#0f172a" : "#f8fafc",
+                        color: selected ? "#ffffff" : "#0f172a",
+                      }}
+                    >
+                      {selected ? `✓ ${stop}` : `+ ${stop}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <label style={{ flex: 1, minWidth: 160, fontSize: 12, color: "#374151", fontWeight: 500 }}>
@@ -1414,13 +2146,102 @@ export default function App() {
               {postRideError}
             </div>
           )}
-          <input
-            required
-            placeholder="Vehicle (e.g. Private Sedan / Tempo Traveller)"
-            value={vehicleLabel}
-            onChange={(e) => setVehicleLabel(e.target.value)}
-            style={inputStyle}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                Select Company
+              </div>
+              <select
+                value={carCompany}
+                onChange={(e) => handleCompanyChange(e.target.value)}
+                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+              >
+                {companyNames.map((company) => (
+                  <option key={company} value={company}>
+                    {company}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                Select Car Model
+              </div>
+              <select
+                value={selectedModelMeta.model}
+                onChange={(e) => handleModelChange(e.target.value)}
+                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+              >
+                {modelsForCompany.map((item) => (
+                  <option key={item.model} value={item.model}>
+                    {item.model}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <AnimatedVehiclePreview
+            company={carCompany}
+            model={selectedModelMeta.model}
+            visual={selectedModelMeta.visual}
+            seats={seatsAvailable}
+            vehicleType={vehicleType}
           />
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+            <div style={{ flex: 2, minWidth: 200 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                Vehicle Type
+              </div>
+              <select
+                value={vehicleType}
+                onChange={(e) => handleVehicleTypeChange(e.target.value)}
+                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+              >
+                {VEHICLE_TYPES.map((v) => (
+                  <option key={v.label} value={v.label}>
+                    {v.label} ({v.category})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ flex: 1, minWidth: 130 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                Available Seats
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={maxPassengerSeats}
+                required
+                value={seatsAvailable}
+                onChange={(e) => handleAvailableSeatsChange(e.target.value)}
+                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+              />
+              <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                Max {totalVehicleSeats} total seats · 1 driver seat reserved · Up to {maxPassengerSeats} passenger seats
+              </div>
+              {seatWarning && (
+                <div
+                  style={{
+                    marginTop: 6,
+                    padding: "6px 10px",
+                    borderRadius: 8,
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    color: "#b91c1c",
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  {seatWarning}
+                </div>
+              )}
+            </div>
+          </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <select
@@ -1440,17 +2261,6 @@ export default function App() {
               value={amountInr}
               onChange={(e) => setAmountInr(e.target.value)}
               style={{ ...inputStyle, width: 130 }}
-            />
-
-            <input
-              type="number"
-              min="1"
-              max="40"
-              required
-              placeholder="Seats"
-              value={seatsLeft}
-              onChange={(e) => setSeatsLeft(e.target.value)}
-              style={{ ...inputStyle, width: 100 }}
             />
           </div>
 
@@ -1480,6 +2290,7 @@ export default function App() {
             {publishing ? "Publishing..." : "Publish Ride"}
           </button>
         </form>
+        )
       )}
 
       {/* PASSENGER MODE: Ride search & feed */}
@@ -1536,6 +2347,8 @@ export default function App() {
                 onChange={setOrigin}
                 autoFocus
                 inputStyle={inputStyle}
+                allPlaces={allPlaces}
+                onEnsurePlaces={handlePlacesLoaded}
               />
               <button
                 type="button"
@@ -1560,6 +2373,8 @@ export default function App() {
                 value={destination}
                 onChange={setDestination}
                 inputStyle={inputStyle}
+                allPlaces={allPlaces}
+                onEnsurePlaces={handlePlacesLoaded}
               />
               {(origin || destination) && (
                 <button
@@ -1674,6 +2489,11 @@ export default function App() {
                         </div>
 
                         <p style={{ margin: "6px 0 4px", fontSize: 14, color: "#374151" }}>
+                          {(ride.carCompany || ride.carModel) && (
+                            <>
+                              <strong>{[ride.carCompany, ride.carModel].filter(Boolean).join(" ")}</strong> ·{" "}
+                            </>
+                          )}
                           {ride.departureTime} · <strong>{ride.seatsLeft} seats left</strong> ·
                           Luggage: {LUGGAGE_TEXT[ride.luggageSpace] || "Enough space"}
                         </p>
@@ -1883,48 +2703,65 @@ export default function App() {
       {/* PAST TRIPS (Passenger only) */}
       {!isDriverSession && activeTab === "past" && (
         <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <h3 style={{ margin: 0 }}>Past Trips</h3>
+          <h3 style={{ margin: 0, color: "#0f172a" }}>Past Trips</h3>
           {pastTrips.length === 0 ? (
-            <div style={cardStyle}>
-              <p style={{ margin: 0, color: "#4b5563" }}>
-                No completed trips yet. Trips marked completed from Upcoming Rides will appear here.
-              </p>
+            <div style={{ ...cardStyle, textAlign: "center", padding: 24 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
+                No past trips yet
+              </div>
+              <div style={{ fontSize: 13, color: "#475569" }}>
+                Trips you board—or rides you cancel—will appear here.
+              </div>
             </div>
           ) : (
-            pastTrips.map((trip) => (
-              <article key={trip.id} style={cardStyle}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <strong>{trip.route}</strong>
-                  <span
-                    style={{
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      background: "#eef6ff",
-                      color: "#1d4ed8",
-                    }}
-                  >
-                    COMPLETED
-                  </span>
-                </div>
-                <p style={{ margin: "6px 0 0", fontSize: 14, color: "#374151" }}>
-                  {trip.vehicleLabel} · {trip.departureTime} · {trip.seatsRequested} seat(s) · Rs{" "}
-                  {trip.totalAmountInr || trip.amountInr} · Luggage:{" "}
-                  {LUGGAGE_TEXT[trip.luggageSpace] || "Enough space"}
-                </p>
-                {trip.rating && (
-                  <p style={{ margin: "6px 0 0", fontSize: 13, fontWeight: 600, color: "#15803d" }}>
-                    Rating: {trip.rating} / 5
-                  </p>
-                )}
-                {trip.completionNote && (
-                  <p style={{ margin: "4px 0 0", fontSize: 13, color: "#4b5563" }}>
-                    Note: {trip.completionNote}
-                  </p>
-                )}
-              </article>
-            ))
+            pastTrips.map((trip) => {
+              const status = String(trip.status || "").toUpperCase();
+              const isCancelled =
+                status === "CANCELLED" ||
+                status === "CANCELED" ||
+                Boolean(trip.cancelledAt);
+              const routeLabel =
+                trip.origin && trip.destination
+                  ? `${trip.origin} → ${trip.destination}`
+                  : trip.route;
+
+              return (
+                <article key={trip.id} style={cardStyle}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong>{routeLabel}</strong>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        padding: "3px 8px",
+                        borderRadius: 999,
+                        background: isCancelled ? "#fef2f2" : "#f0fdf4",
+                        color: isCancelled ? "#b91c1c" : "#15803d",
+                      }}
+                    >
+                      {isCancelled ? "You cancelled this ride" : "Completed"}
+                    </span>
+                  </div>
+
+                  <div style={{ fontSize: 13, color: "#475569", marginTop: 6 }}>
+                    {isCancelled
+                      ? `You cancelled this ride before boarding. · ${trip.vehicleLabel || "Shared Vehicle"} · ${trip.seatsRequested} seat(s)`
+                      : `Departure: ${trip.departureTime || "Completed"} · ${trip.vehicleLabel} · ${trip.seatsRequested} seat(s) · Rs ${trip.totalAmountInr || trip.amountInr} · Luggage: ${LUGGAGE_TEXT[trip.luggageSpace] || "Enough space"}`}
+                  </div>
+
+                  {!isCancelled && trip.rating && (
+                    <p style={{ margin: "6px 0 0", fontSize: 13, fontWeight: 600, color: "#15803d" }}>
+                      Rating: {trip.rating} / 5
+                    </p>
+                  )}
+                  {!isCancelled && trip.completionNote && (
+                    <p style={{ margin: "4px 0 0", fontSize: 13, color: "#4b5563" }}>
+                      Note: {trip.completionNote}
+                    </p>
+                  )}
+                </article>
+              );
+            })
           )}
         </section>
       )}

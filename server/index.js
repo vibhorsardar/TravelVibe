@@ -92,12 +92,16 @@ function isRideUpcoming(ride, now = Date.now()) {
   return depMs > now;
 }
 
-function buildDefaultSeatMap(basePrice = 650, totalSeats = 12, layoutPreset = "TEMPO_12") {
+function buildDefaultSeatMap(basePrice = 650, totalSeats = 12, layoutPreset = "TEMPO_12", includeSampleSold = true) {
   const rows = [];
   const cols = ["A", "B", "C", "D"];
   const effectiveSeats =
-    layoutPreset === "MINIBUS_20" ? 20 : layoutPreset === "TEMPO_12" ? 12 : Math.max(8, Number(totalSeats || 12));
-  const rowCount = Math.max(2, Math.ceil(effectiveSeats / 4));
+    layoutPreset === "MINIBUS_20"
+      ? 20
+      : layoutPreset === "TEMPO_12"
+      ? 12
+      : Math.max(1, Number(totalSeats || 12));
+  const rowCount = Math.max(1, Math.ceil(effectiveSeats / 4));
 
   for (let r = 1; r <= rowCount; r++) {
     const seats = cols
@@ -109,21 +113,23 @@ function buildDefaultSeatMap(basePrice = 650, totalSeats = 12, layoutPreset = "T
         const price =
           r === 1
             ? Number(basePrice) + 100
-            : r === rowCount
+            : r === rowCount && rowCount > 1
             ? Math.max(250, Number(basePrice) - 100)
             : Number(basePrice);
 
         let status = "AVAILABLE";
         let occupantGender = null;
 
-        if (r === 2 && idx === 0) {
-          status = "SOLD";
-          occupantGender = "M";
-        } else if (r === 2 && idx === 1) {
-          status = "SOLD";
-          occupantGender = "F";
-        } else if (r === 3 && idx === 2) {
-          status = "FEMALE_ONLY";
+        if (includeSampleSold) {
+          if (r === 2 && idx === 0) {
+            status = "SOLD";
+            occupantGender = "M";
+          } else if (r === 2 && idx === 1) {
+            status = "SOLD";
+            occupantGender = "F";
+          } else if (r === 3 && idx === 2) {
+            status = "FEMALE_ONLY";
+          }
         }
 
         return { code, price, status, occupantGender };
@@ -282,6 +288,8 @@ app.post("/api/rides", (req, res) => {
     stops = [],
     departureDate,
     departureTime,
+    carCompany,
+    carModel,
     vehicleLabel,
     vehicleType,
     rideMode = "FUEL_TOLL_SPLIT",
@@ -328,10 +336,15 @@ app.post("/api/rides", (req, res) => {
     departureDate: String(departureDate || departureAt.slice(0, 10)),
     departureTime: formattedLabel,
     departureAt,
+    carCompany: carCompany ? String(carCompany).trim() : "",
+    carModel: carModel ? String(carModel).trim() : "",
+    vehicleType: resolvedVehicle,
     vehicleLabel: resolvedVehicle,
     rideMode: rideMode === "PER_SEAT_TICKET" ? "PER_SEAT_TICKET" : "FUEL_TOLL_SPLIT",
     amountInr: resolvedAmount,
+    seatsAvailable: resolvedSeats,
     seatsLeft: resolvedSeats,
+    totalSeats: Number(req.body.totalSeats || resolvedSeats),
     genderPreference: genderPreference || "ANYONE",
     luggageSpace: luggageSpace || "ENOUGH_SPACE",
     autoApprove: (genderPreference || "ANYONE") === "ANYONE",
@@ -341,10 +354,11 @@ app.post("/api/rides", (req, res) => {
   };
 
   if (newRide.rideMode === "PER_SEAT_TICKET") {
-    newRide.seatMap = buildDefaultSeatMap(newRide.amountInr, Math.max(8, Number(newRide.seatsLeft || 8) + 2));
+    newRide.seatMap = buildDefaultSeatMap(newRide.amountInr, resolvedSeats, "CUSTOM", false);
     newRide.seatsLeft = newRide.seatMap
       .flatMap((row) => row.seats)
       .filter((s) => s.status !== "SOLD").length;
+    newRide.seatsAvailable = newRide.seatsLeft;
   }
 
   db.rides.unshift(newRide);
@@ -397,6 +411,8 @@ app.post("/api/rides/:id/requests", (req, res) => {
   const booking = {
     id: `req-${Date.now()}`,
     rideId: ride.id,
+    origin: ride.origin,
+    destination: ride.destination,
     route: `${ride.origin} -> ${ride.destination}`,
     passengerName: req.body.passengerName || "Guest Rider",
     passengerPhone: req.body.passengerPhone || "",
@@ -404,6 +420,7 @@ app.post("/api/rides/:id/requests", (req, res) => {
     seatNumbers,
     seatsRequested,
     totalAmountInr,
+    boarded: false,
     status: "APPROVED",
     createdAt: new Date().toISOString(),
   };
@@ -425,6 +442,7 @@ app.post("/api/requests/:requestId/cancel", (req, res) => {
 
   const wasApproved = booking.status === "APPROVED";
   booking.status = "CANCELLED";
+  booking.boarded = false;
   booking.cancelledAt = new Date().toISOString();
 
   const ride = db.rides.find((item) => item.id === booking.rideId);
@@ -463,6 +481,7 @@ app.post("/api/requests/:requestId/complete", (req, res) => {
 
   const parsedRating = Number(req.body?.rating);
   booking.status = "COMPLETED";
+  booking.boarded = true;
   booking.completedAt = new Date().toISOString();
   booking.rating =
     Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
@@ -508,8 +527,11 @@ app.get("/api/me/trips", (req, res) => {
 
   const enrichedTrips = myBookings.map((booking) => {
     const ride = db.rides.find((item) => item.id === booking.rideId);
+    const routeParts = String(booking.route || "").split("->");
     return {
       ...booking,
+      origin: booking.origin || ride?.origin || (routeParts[0] || "").trim(),
+      destination: booking.destination || ride?.destination || (routeParts[1] || "").trim(),
       departureTime: ride?.departureTime || "Scheduled",
       vehicleLabel: ride?.vehicleLabel || "Shared Vehicle",
       rideMode: ride?.rideMode || "FUEL_TOLL_SPLIT",
@@ -518,8 +540,18 @@ app.get("/api/me/trips", (req, res) => {
     };
   });
 
-  const upcomingRides = enrichedTrips.filter((t) => t.status !== "COMPLETED");
-  const pastTrips = enrichedTrips.filter((t) => t.status === "COMPLETED");
+  const upcomingRides = enrichedTrips.filter((t) => {
+    const status = String(t.status || "").toUpperCase();
+    return status !== "COMPLETED" && status !== "BOARDED";
+  });
+  const pastTrips = enrichedTrips.filter((t) => {
+    const status = String(t.status || "").toUpperCase();
+    const isCancelled =
+      status === "CANCELLED" || status === "CANCELED" || Boolean(t.cancelledAt);
+    const didBoard =
+      Boolean(t.boarded) || status === "BOARDED" || status === "COMPLETED";
+    return isCancelled || didBoard;
+  });
 
   res.json({
     upcomingRides,

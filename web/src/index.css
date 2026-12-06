@@ -109,3 +109,65 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+@keyframes tv-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tv-draw-check {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.tv-check-circle {
+  animation: tv-pop-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tv-check-path {
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: tv-draw-check 0.42s ease-out 0.14s forwards;
+}
+
+@keyframes tv-car-glide {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes tv-road-scroll {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -28;
+  }
+}
+
+.tv-vehicle-glide {
+  animation: tv-car-glide 1.8s ease-in-out infinite;
+}
+
+.tv-road-dashes {
+  stroke-dasharray: 10 8;
+  animation: tv-road-scroll 0.9s linear infinite;
+}
