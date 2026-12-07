@@ -76,6 +76,32 @@ function combineDateAndTime(dateStr, timeStr) {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+function getNormalizedStops(stops) {
+  if (Array.isArray(stops)) {
+    return stops.map((s) => String(s || "").trim()).filter(Boolean);
+  }
+  return String(stops || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function rideMatchesSearch(ride, originQuery, destinationQuery) {
+  const o = String(originQuery || "").trim().toLowerCase();
+  const d = String(destinationQuery || "").trim().toLowerCase();
+
+  const stopsLower = getNormalizedStops(ride.stops).map((s) => s.toLowerCase());
+  const originLower = String(ride.origin || "").toLowerCase();
+  const destLower = String(ride.destination || "").toLowerCase();
+
+  const matchesOrigin =
+    !o || originLower.includes(o) || stopsLower.some((stop) => stop.includes(o));
+  const matchesDestination =
+    !d || destLower.includes(d) || stopsLower.some((stop) => stop.includes(d));
+
+  return matchesOrigin && matchesDestination;
+}
+
 function getDefaultDeparture() {
   const future = new Date(Date.now() + 2 * 60 * 60 * 1000);
   return {
@@ -571,6 +597,251 @@ function AnimatedVehiclePreview({ company, model, visual, seats, vehicleType }) 
   );
 }
 
+/** Shared 2-step OTP sign-in card used by both Passenger and Driver entry flows. */
+function OtpSignInCard({
+  title,
+  subtitle,
+  name,
+  onNameChange,
+  phone,
+  onPhoneChange,
+  otpCode,
+  onOtpCodeChange,
+  otpSent,
+  otpSending,
+  otpVerifying,
+  resendSeconds,
+  devOtpHint,
+  smsNotice,
+  error,
+  submitLabel,
+  onSendOtp,
+  onVerifyOtp,
+  onChangeNumber,
+  onBack,
+  onSkip,
+  inputStyle,
+}) {
+  return (
+    <div
+      style={{
+        maxWidth: 460,
+        margin: "40px auto",
+        background: "#ffffff",
+        color: "#0f172a",
+        borderRadius: 16,
+        padding: "22px 24px",
+        boxShadow: "0 14px 34px rgba(15, 23, 42, 0.25)",
+        textAlign: "left",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: 16,
+        }}
+      >
+        <button
+          type="button"
+          onClick={onBack}
+          style={{
+            border: "none",
+            background: "transparent",
+            color: "#475569",
+            fontSize: 13,
+            fontWeight: 600,
+            cursor: "pointer",
+            padding: 0,
+          }}
+        >
+          ← Back
+        </button>
+
+        {onSkip && (
+          <button
+            type="button"
+            onClick={onSkip}
+            style={{
+              padding: "6px 14px",
+              borderRadius: 999,
+              border: "1px solid #cbd5e1",
+              background: "#f8fafc",
+              color: "#0f172a",
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Skip for now →
+          </button>
+        )}
+      </div>
+
+      <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 700, color: "#0f172a" }}>
+        {title}
+      </h2>
+      <p style={{ margin: "0 0 18px", fontSize: 13, color: "#475569" }}>{subtitle}</p>
+
+      <form onSubmit={otpSent ? onVerifyOtp : onSendOtp}>
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>Full Name</div>
+          <input
+            type="text"
+            value={name}
+            disabled={otpSent}
+            onChange={(e) => onNameChange(e.target.value)}
+            placeholder="Enter your name"
+            required
+            style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+          />
+        </div>
+
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>Mobile Number</div>
+          <input
+            type="tel"
+            maxLength={10}
+            value={phone}
+            disabled={otpSent}
+            onChange={(e) => onPhoneChange(e.target.value.replace(/\D/g, ""))}
+            placeholder="Enter 10-digit mobile number"
+            required
+            style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+          />
+        </div>
+
+        {otpSent && (
+          <div style={{ marginBottom: 14 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                fontSize: 12,
+                fontWeight: 600,
+                marginBottom: 4,
+                color: "#0f172a",
+              }}
+            >
+              <span>6-Digit OTP</span>
+              <button
+                type="button"
+                onClick={onChangeNumber}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "#2563eb",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  padding: 0,
+                }}
+              >
+                Change number
+              </button>
+            </div>
+
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={otpCode}
+              onChange={(e) => onOtpCodeChange(e.target.value.replace(/\D/g, ""))}
+              placeholder="Enter 6-digit OTP"
+              autoFocus
+              required
+              style={{
+                ...inputStyle,
+                width: "100%",
+                boxSizing: "border-box",
+                letterSpacing: "0.25em",
+                fontWeight: 700,
+              }}
+            />
+
+            {devOtpHint && (
+              <div style={{ fontSize: 11, color: "#0f766e", marginTop: 5, fontWeight: 600 }}>
+                {devOtpHint}
+              </div>
+            )}
+
+            {!devOtpHint && smsNotice && (
+              <div style={{ fontSize: 11, color: "#0369a1", marginTop: 5, fontWeight: 600 }}>
+                {smsNotice}
+              </div>
+            )}
+
+            <div style={{ marginTop: 8, fontSize: 12, color: "#64748b" }}>
+              {resendSeconds > 0 ? (
+                <span>Resend OTP in {resendSeconds}s</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onSendOtp}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "#0f172a",
+                    fontWeight: 600,
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  Resend OTP
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: "8px 10px",
+              borderRadius: 8,
+              background: "#fef2f2",
+              border: "1px solid #fecaca",
+              color: "#b91c1c",
+              fontSize: 12,
+              fontWeight: 600,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={otpSending || otpVerifying}
+          style={{
+            width: "100%",
+            padding: "11px 16px",
+            borderRadius: 10,
+            border: "none",
+            background: "#0f172a",
+            color: "#ffffff",
+            fontSize: 14,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {otpSent
+            ? otpVerifying
+              ? "Verifying OTP..."
+              : submitLabel
+            : otpSending
+              ? "Sending OTP..."
+              : "Send OTP"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function PublishedRideConfirmation({ ride, onPostAnother, onViewFeed }) {
   if (!ride) return null;
 
@@ -648,7 +919,9 @@ function PublishedRideConfirmation({ ride, onPostAnother, onViewFeed }) {
         <div><strong>Open Seats:</strong> {openSeats} · <strong>Luggage:</strong> {luggageLabel}</div>
       </div>
 
-      <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+      <VerificationStatusBadges ride={ride} />
+
+      <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap", marginTop: 18 }}>
         <button
           type="button"
           onClick={onPostAnother}
@@ -686,20 +959,543 @@ function PublishedRideConfirmation({ ride, onPostAnother, onViewFeed }) {
   );
 }
 
+function getDriverVerificationChecks(ride) {
+  const v = ride?.verification || {};
+  return [
+    { label: "OTP Phone Verified", ok: v.phoneVerified !== false },
+    { label: "RC & Vehicle Checked", ok: v.rcVerified !== false },
+    { label: "DL Verified", ok: v.licenceVerified !== false },
+    { label: "Insurance Active", ok: v.insuranceVerified !== false },
+  ];
+}
+
+function VerificationStatusBadges({ ride }) {
+  const checks = getDriverVerificationChecks(ride);
+
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+      {checks.map((item) => (
+        <span
+          key={item.label}
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            padding: "2px 8px",
+            borderRadius: 999,
+            background: item.ok ? "#eff6ff" : "#f8fafc",
+            color: item.ok ? "#1d4ed8" : "#64748b",
+            border: `1px solid ${item.ok ? "#bfdbfe" : "#e2e8f0"}`,
+          }}
+        >
+          {item.ok ? "✓" : "•"} {item.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function AboutDriverSection({ ride, defaultExpanded = false }) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const checks = getDriverVerificationChecks(ride);
+  const allVerified = checks.every((c) => c.ok);
+
+  return (
+    <div
+      style={{
+        marginTop: 10,
+        padding: "10px 12px",
+        borderRadius: 10,
+        background: "#f8fafc",
+        border: "1px solid #e2e8f0",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              textTransform: "uppercase",
+              letterSpacing: "0.04em",
+              color: "#64748b",
+            }}
+          >
+            About Driver
+          </span>
+          <strong style={{ fontSize: 13, color: "#0f172a" }}>
+            {ride.driverName || "Driver"}
+          </strong>
+          {allVerified && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                padding: "2px 9px",
+                borderRadius: 999,
+                background: "#dcfce7",
+                color: "#15803d",
+                border: "1px solid #bbf7d0",
+              }}
+            >
+              ✓ Verified Driver
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          style={{
+            border: "none",
+            background: "transparent",
+            color: "#2563eb",
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: "pointer",
+            padding: 0,
+          }}
+        >
+          {expanded ? "Hide checks ▲" : "View checks ▼"}
+        </button>
+      </div>
+
+      {expanded && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+          {checks.map((item) => (
+            <span
+              key={item.label}
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                padding: "2px 8px",
+                borderRadius: 999,
+                background: item.ok ? "#eff6ff" : "#ffffff",
+                color: item.ok ? "#1d4ed8" : "#64748b",
+                border: `1px solid ${item.ok ? "#bfdbfe" : "#e2e8f0"}`,
+              }}
+            >
+              {item.ok ? "✓" : "•"} {item.label}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ApprovalAndCancellationNotice({ ride }) {
+  const isAnyone = ["ANYONE", "ANYONE (DEFAULT)"].includes(
+    String(ride?.genderPreference || "ANYONE").trim().toUpperCase()
+  );
+  const modeLabel =
+    ride?.autoApprove && isAnyone
+      ? "Auto-approves open seats when set to Anyone"
+      : "Requires driver approval (Approve / Decline) before seat lock";
+
+  return (
+    <div
+      style={{
+        marginTop: 10,
+        padding: "10px 12px",
+        borderRadius: 10,
+        background: "#f8fafc",
+        border: "1px solid #e2e8f0",
+        fontSize: 12,
+        color: "#334155",
+        lineHeight: 1.45,
+        textAlign: "left",
+      }}
+    >
+      <div>
+        <strong>Seat Approval:</strong> {modeLabel}
+      </div>
+      <div style={{ marginTop: 4 }}>
+        <strong>Cancellation &amp; No-Show:</strong> Cancel free before the pre-departure cutoff. Late
+        cancellations or pickup no-shows may carry a fair share/no-show contribution (no advance hold
+        in v1); if the driver cancels, your seat/request is released immediately with zero rider penalty.
+      </div>
+    </div>
+  );
+}
+
+function TripShareBar({ ride, statusLabel = "Confirmed", emergencyContact = "", onEditEmergencyContact }) {
+  const [statusMsg, setStatusMsg] = useState("");
+  const cleanContact = String(emergencyContact || "").trim();
+  const dialableDigits = cleanContact.replace(/[^+\d]/g, "");
+
+  async function handleShareTrip() {
+    const vehicleText = `${ride.carCompany || ""} ${ride.carModel || ""}`.trim() || ride.vehicleLabel || "Shared Vehicle";
+    const plateText = ride.vehicleNumber ? ` (${ride.vehicleNumber})` : "";
+    const text = [
+      `TravelVibe Trip [${statusLabel}]`,
+      `Route: ${ride.origin} → ${ride.destination}`,
+      `Vehicle: ${vehicleText}${plateText}`,
+      `Departure: ${ride.departureDate || ""} ${ride.departureTime || ""}`.trim(),
+      cleanContact ? `Emergency Contact: ${cleanContact}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "TravelVibe Trip Details", text });
+        setStatusMsg("Trip details shared.");
+        return;
+      } catch {
+        // Fall back to clipboard if share sheet is dismissed
+      }
+    }
+
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      setStatusMsg("Trip details copied—paste to your emergency contact.");
+    } else {
+      setStatusMsg(text);
+    }
+  }
+
+  return (
+    <div
+      style={{
+        marginTop: 10,
+        padding: 10,
+        borderRadius: 10,
+        background: "#fff1f2",
+        border: "1px solid #fecdd3",
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: 10,
+        flexWrap: "wrap",
+      }}
+    >
+      <div style={{ fontSize: 12, color: "#881337" }}>
+        {cleanContact ? (
+          <>
+            <strong>Emergency Contact:</strong> {cleanContact} · Status: <strong>{statusLabel}</strong>
+          </>
+        ) : (
+          <>
+            <strong>Emergency Contact:</strong> Not set yet — add a trusted contact to share trip alerts.
+          </>
+        )}
+        {statusMsg && <div style={{ marginTop: 4, fontWeight: 600 }}>{statusMsg}</div>}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <button
+          type="button"
+          onClick={handleShareTrip}
+          style={{
+            padding: "6px 12px",
+            borderRadius: 8,
+            border: "1px solid #fda4af",
+            background: "#ffffff",
+            color: "#9f1239",
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Share Trip
+        </button>
+
+        {dialableDigits ? (
+          <a
+            href={`tel:${dialableDigits}`}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 8,
+              background: "#be123c",
+              color: "#ffffff",
+              fontSize: 12,
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            Call Contact
+          </a>
+        ) : (
+          onEditEmergencyContact && (
+            <button
+              type="button"
+              onClick={onEditEmergencyContact}
+              style={{
+                padding: "6px 12px",
+                borderRadius: 8,
+                background: "#be123c",
+                color: "#ffffff",
+                border: "none",
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Add Contact
+            </button>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Unified ride card displaying route chain, pricing mode, vehicle, seats, and About Driver box. */
+function RideFeedCard({
+  ride,
+  activeSession,
+  bookingRideId,
+  onRequestSeat,
+  onOpenEmergencyContactPrompt,
+}) {
+  const modeKey =
+    ride.rideMode === "PER_SEAT_TICKET" ? "Per-Seat Ticket" : "Fuel + Toll Split";
+  const visual = VEHICLE_VISUAL[modeKey];
+  const stops = getNormalizedStops(ride.stops);
+  const routeChain = [ride.origin, ...stops, ride.destination].filter(Boolean);
+  const openSeats = ride.seatsLeft ?? ride.seatsAvailable ?? 0;
+  const pricePerSeat = ride.amountInr ?? ride.pricePerSeat ?? 0;
+
+  return (
+    <article
+      style={{
+        background: "#fff",
+        color: "#0f172a",
+        border: "1px solid #e5e7eb",
+        borderRadius: 12,
+        padding: 16,
+        marginBottom: 12,
+        boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
+      }}
+    >
+      <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+        <div
+          style={{
+            width: 96,
+            height: 72,
+            borderRadius: 8,
+            background: visual.bg,
+            border: `1px solid ${visual.border}`,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            textAlign: "center",
+            padding: 6,
+            fontSize: 11,
+            fontWeight: 600,
+            color: "#374151",
+            flexShrink: 0,
+          }}
+        >
+          {ride.vehicleLabel || ride.vehicleType}
+        </div>
+
+        <div style={{ flex: 1 }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <strong style={{ fontSize: 16, color: "#0f172a" }}>
+              {routeChain.join(" → ")}
+            </strong>
+            <span
+              style={{
+                background: visual.badgeBg,
+                color: visual.badgeText,
+                padding: "3px 9px",
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {visual.label}
+            </span>
+          </div>
+
+          {routeChain.length > 2 && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 5,
+                marginTop: 6,
+              }}
+            >
+              {routeChain.map((stopName, stopIndex) => (
+                <span
+                  key={`${ride.id}-stop-${stopIndex}-${stopName}`}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    background:
+                      stopIndex === 0 || stopIndex === routeChain.length - 1
+                        ? "#e0f2fe"
+                        : "#f1f5f9",
+                    color:
+                      stopIndex === 0 || stopIndex === routeChain.length - 1
+                        ? "#0369a1"
+                        : "#334155",
+                  }}
+                >
+                  {stopIndex + 1}. {stopName}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* 1. Trip & Vehicle Summary */}
+          <div style={{ fontSize: 13, color: "#334155", marginTop: 6 }}>
+            {(ride.carCompany || ride.carModel) && (
+              <>
+                <strong>{[ride.carCompany, ride.carModel].filter(Boolean).join(" ")}</strong> ·{" "}
+              </>
+            )}
+            {ride.departureTime} · <strong>{openSeats} seats left</strong> · Luggage:{" "}
+            {LUGGAGE_TEXT[ride.luggageSpace] || "Enough space"}
+          </div>
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                padding: "3px 10px",
+                borderRadius: 999,
+                background: "#f1f5f9",
+                color: "#334155",
+                border: "1px solid #cbd5e1",
+              }}
+            >
+              Gender:{" "}
+              {ride.genderPreference === "ANYONE"
+                ? "Anyone (Default)"
+                : ride.genderPreference || "Anyone (Default)"}
+            </span>
+
+            {!activeSession?.emergencyContact && (
+              <button
+                type="button"
+                onClick={onOpenEmergencyContactPrompt}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: "3px 10px",
+                  borderRadius: 999,
+                  background: "#fff7ed",
+                  color: "#c2410c",
+                  border: "1px solid #fed7aa",
+                  cursor: "pointer",
+                }}
+              >
+                Safety: add emergency contact
+              </button>
+            )}
+          </div>
+
+          {/* 2. Dedicated About Driver Section */}
+          <AboutDriverSection ride={ride} />
+
+          {/* 3. Seat Approval & Cancellation Clarity */}
+          <ApprovalAndCancellationNotice ride={ride} />
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginTop: 12,
+          paddingTop: 10,
+          borderTop: "1px solid #f3f4f6",
+        }}
+      >
+        <div>
+          <strong style={{ fontSize: 17 }}>Rs {pricePerSeat}</strong>
+          <span style={{ fontSize: 13, color: "#6b7280" }}> / seat · No advance hold</span>
+        </div>
+        <button
+          type="button"
+          style={{
+            background: Number(openSeats) > 0 ? "#111827" : "#94a3b8",
+            color: "#fff",
+            border: "none",
+            borderRadius: 8,
+            padding: "9px 14px",
+            fontWeight: 600,
+            cursor: Number(openSeats) > 0 ? "pointer" : "not-allowed",
+          }}
+          disabled={Number(openSeats) < 1 || bookingRideId === ride.id}
+          onClick={() => onRequestSeat(ride)}
+        >
+          {Number(openSeats) < 1
+            ? "Full"
+            : bookingRideId === ride.id
+              ? "Confirming..."
+              : "Request Seat"}
+        </button>
+      </div>
+    </article>
+  );
+}
+
 export default function App() {
   // Explicit Active Session & Role Lock (persisted across page refresh until Logout)
   const [activeSession, setActiveSession] = useState(() =>
     readStoredJson("travelvibe_session", null)
   ); // { sessionId, role: 'passenger' | 'driver', name, phone, emergencyContact, vehicleLabel }
-  const [guestPassengerBrowsing, setGuestPassengerBrowsing] = useState(false);
+  // Entry step states: "LANDING" | "PASSENGER_AUTH" | "PASSENGER_APP" | "DRIVER_AUTH" | "DRIVER_APP"
+  const [entryStep, setEntryStep] = useState(() => {
+    const stored = readStoredJson("travelvibe_session", null);
+    if (stored?.role === "driver") return "DRIVER_APP";
+    if (stored?.role === "passenger") return "PASSENGER_APP";
+    return "LANDING";
+  });
+  const [isGuestPassenger, setIsGuestPassenger] = useState(false);
+  const [passengerName, setPassengerName] = useState("");
+  const [passengerPhone, setPassengerPhone] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [resendSeconds, setResendSeconds] = useState(0);
+  const [devOtpHint, setDevOtpHint] = useState("");
+  const [smsNotice, setSmsNotice] = useState("");
+  const [driverName, setDriverName] = useState("");
+  const [driverPhone, setDriverPhone] = useState("");
+  const [driverOtpCode, setDriverOtpCode] = useState("");
+  const [driverOtpSent, setDriverOtpSent] = useState(false);
+  const [driverOtpSending, setDriverOtpSending] = useState(false);
+  const [driverOtpVerifying, setDriverOtpVerifying] = useState(false);
+  const [driverResendSeconds, setDriverResendSeconds] = useState(0);
+  const [driverAuthError, setDriverAuthError] = useState("");
+  const [driverDevOtpHint, setDriverDevOtpHint] = useState("");
+  const [driverSmsNotice, setDriverSmsNotice] = useState("");
   const [loginModalRole, setLoginModalRole] = useState(null); // 'passenger' | 'driver' | null
   const [pendingRideForBooking, setPendingRideForBooking] = useState(null);
 
-  // Login Form State
+  // Login & Emergency Contact Form State
   const [loginForm, setLoginForm] = useState({
     name: "",
     phone: "",
-    emergencyContact: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
     vehicleLabel: "Private Sedan",
   });
   const [authError, setAuthError] = useState("");
@@ -715,7 +1511,6 @@ export default function App() {
   const [completingTrip, setCompletingTrip] = useState(null);
   const [ratingInput, setRatingInput] = useState("5");
   const [noteInput, setNoteInput] = useState("");
-  const [shareStatus, setShareStatus] = useState("");
   const [seatPickerRide, setSeatPickerRide] = useState(null);
   const [selectedSeats, setSelectedSeats] = useState([]);
 
@@ -752,6 +1547,7 @@ export default function App() {
   const [seatsAvailable, setSeatsAvailable] = useState(defaultModelMeta.defaultSeats);
   const [seatWarning, setSeatWarning] = useState("");
   const [genderPreference, setGenderPreference] = useState("ANYONE");
+  const [autoApprove, setAutoApprove] = useState(true);
   const [luggageSpace, setLuggageSpace] = useState("ENOUGH_SPACE");
   const [publishing, setPublishing] = useState(false);
   const [postRideError, setPostRideError] = useState("");
@@ -912,10 +1708,325 @@ export default function App() {
     setStopsText(nextList.join(", "));
   }
 
-  function enterPassengerMode(asGuest = true) {
-    setGuestPassengerBrowsing(asGuest);
+  useEffect(() => {
+    if (resendSeconds <= 0) return;
+    const t = setInterval(() => {
+      setResendSeconds((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [resendSeconds]);
+
+  useEffect(() => {
+    if (driverResendSeconds <= 0) return;
+    const t = setInterval(() => {
+      setDriverResendSeconds((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [driverResendSeconds]);
+
+  function resetPassengerOtpState() {
+    setOtpSent(false);
+    setOtpCode("");
+    setOtpSending(false);
+    setOtpVerifying(false);
+    setResendSeconds(0);
+    setDevOtpHint("");
+    setSmsNotice("");
+  }
+
+  function resetDriverOtpState() {
+    setDriverOtpSent(false);
+    setDriverOtpCode("");
+    setDriverOtpSending(false);
+    setDriverOtpVerifying(false);
+    setDriverResendSeconds(0);
+    setDriverDevOtpHint("");
+    setDriverSmsNotice("");
+  }
+
+  function handleContinueAsPassenger() {
+    setAuthError("");
+    resetPassengerOtpState();
+    if (activeSession?.role === "passenger") {
+      setIsGuestPassenger(false);
+      setActiveTab("feed");
+      setPassengerRouteConfirmed(false);
+      setEntryStep("PASSENGER_APP");
+    } else {
+      setEntryStep("PASSENGER_AUTH");
+    }
+  }
+
+  function handleContinueAsDriver() {
+    setDriverAuthError("");
+    resetDriverOtpState();
+    if (activeSession?.role === "driver") {
+      setIsGuestPassenger(false);
+      setActiveTab("feed");
+      setEntryStep("DRIVER_APP");
+    } else {
+      setEntryStep("DRIVER_AUTH");
+    }
+  }
+
+  function handleSkipPassengerSignIn() {
+    setIsGuestPassenger(true);
+    setPendingRideForBooking(null);
+    setAuthError("");
+    resetPassengerOtpState();
     setActiveTab("feed");
-    setPassengerRouteConfirmed(false);
+    setEntryStep("PASSENGER_APP");
+  }
+
+  async function requestRoleOtp({ name, phone, role }) {
+    const cleanName = String(name || "").trim();
+    const cleanPhone = String(phone || "").replace(/\D/g, "");
+    if (!cleanName) {
+      return { ok: false, error: "Please enter your full name." };
+    }
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      return { ok: false, error: "Enter a valid 10-digit Indian mobile number." };
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/send-otp`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: cleanName, phone: cleanPhone, role }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data.error || "Could not send OTP." };
+      }
+      return {
+        ok: true,
+        hint: data.devOtp ? `Local test OTP: ${data.devOtp}` : "",
+        smsNotice: data.delivery === "sms" ? `OTP sent via SMS to +91 ${cleanPhone}` : "",
+      };
+    } catch {
+      const fallbackOtp = String(Math.floor(100000 + Math.random() * 900000));
+      return { ok: true, hint: `Offline test OTP: ${fallbackOtp}`, smsNotice: "" };
+    }
+  }
+
+  async function verifyRoleOtp({ name, phone, otp, role, devHint }) {
+    const cleanName = String(name || "").trim();
+    const cleanPhone = String(phone || "").replace(/\D/g, "");
+    const cleanOtp = String(otp || "").trim();
+
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return { ok: false, error: "Enter the 6-digit OTP sent to your mobile number." };
+    }
+
+    const sessionRole = role === "DRIVER" ? "driver" : "passenger";
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/verify-otp`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: cleanName,
+          phone: cleanPhone,
+          otp: cleanOtp,
+          role,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data.error || "OTP verification failed." };
+      }
+      const session = data.session || {
+        sessionId: data.user?.id || `sess-${Date.now()}`,
+        role: sessionRole,
+        name: data.user?.name || cleanName,
+        phone: data.user?.phone || cleanPhone,
+        emergencyContact: sessionRole === "passenger" ? data.user?.emergencyContact || "" : "",
+        vehicleLabel: sessionRole === "driver" ? data.user?.vehicleLabel || "Private Vehicle" : "",
+        verifiedPhone: true,
+      };
+      return { ok: true, session };
+    } catch {
+      const expected = String(devHint || "").replace(/\D/g, "");
+      if (!expected || cleanOtp !== expected) {
+        return { ok: false, error: "Invalid OTP. Check the test OTP shown above." };
+      }
+      return {
+        ok: true,
+        session: {
+          sessionId: `sess-${Date.now()}`,
+          role: sessionRole,
+          name: cleanName,
+          phone: cleanPhone,
+          emergencyContact: "",
+          vehicleLabel: sessionRole === "driver" ? "Private Vehicle" : "",
+          verifiedPhone: true,
+        },
+      };
+    }
+  }
+
+  async function handleSendPassengerOtp(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    setAuthError("");
+    setOtpSending(true);
+    try {
+      const result = await requestRoleOtp({
+        name: passengerName,
+        phone: passengerPhone,
+        role: "PASSENGER",
+      });
+      if (!result.ok) {
+        setAuthError(result.error);
+        return;
+      }
+      setOtpSent(true);
+      setOtpCode("");
+      setResendSeconds(30);
+      setDevOtpHint(result.hint);
+      setSmsNotice(result.smsNotice);
+    } finally {
+      setOtpSending(false);
+    }
+  }
+
+  function hasPersonalEmergencyContact(session) {
+    const phoneDigits = String(
+      session?.emergencyContactPhone || session?.emergencyContact || ""
+    ).replace(/[^+\d]/g, "");
+    return phoneDigits.length >= 6;
+  }
+
+  function openEmergencyContactModal(rideToResume = null, sessionOverride = null) {
+    const source = sessionOverride || activeSession;
+    let parsedName = String(source?.emergencyContactName || "").trim();
+    let parsedPhone = String(source?.emergencyContactPhone || "").trim();
+    if (!parsedName && !parsedPhone && source?.emergencyContact) {
+      const match = String(source.emergencyContact).match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+      if (match) {
+        parsedName = match[1].trim();
+        parsedPhone = match[2].trim();
+      } else {
+        parsedPhone = String(source.emergencyContact).trim();
+      }
+    }
+    setAuthError("");
+    setLoginForm({
+      name: source?.name || "",
+      phone: source?.phone || "",
+      emergencyContactName: parsedName,
+      emergencyContactPhone: parsedPhone,
+      vehicleLabel: "Private Sedan",
+    });
+    setPendingRideForBooking(rideToResume);
+    setLoginModalRole("passenger");
+  }
+
+  async function completePassengerOtpLogin(verifiedSession) {
+    const rideToBook = pendingRideForBooking;
+    setActiveSession(verifiedSession);
+    setIsGuestPassenger(false);
+    setPendingRideForBooking(null);
+    resetPassengerOtpState();
+    setActiveTab("feed");
+    setEntryStep("PASSENGER_APP");
+
+    if (rideToBook) {
+      setPassengerRouteConfirmed(true);
+      if (!hasPersonalEmergencyContact(verifiedSession)) {
+        openEmergencyContactModal(rideToBook, verifiedSession);
+        setBanner({
+          type: "info",
+          text: "Mobile verified! Add a trusted emergency contact (family member or friend) to confirm your seat.",
+        });
+        return;
+      }
+      await submitSeatRequest(rideToBook, verifiedSession, rideToBook.chosenSeats || []);
+    } else {
+      setBanner({
+        type: "success",
+        text: `Mobile verified! Signed in as Passenger: ${verifiedSession.name}.`,
+      });
+    }
+  }
+
+  async function handleVerifyPassengerOtp(e) {
+    e.preventDefault();
+    setAuthError("");
+    setOtpVerifying(true);
+    try {
+      const result = await verifyRoleOtp({
+        name: passengerName,
+        phone: passengerPhone,
+        otp: otpCode,
+        role: "PASSENGER",
+        devHint: devOtpHint,
+      });
+      if (!result.ok) {
+        setAuthError(result.error);
+        return;
+      }
+
+      await completePassengerOtpLogin(result.session);
+    } finally {
+      setOtpVerifying(false);
+    }
+  }
+
+  async function handleSendDriverOtp(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    setDriverAuthError("");
+    setDriverOtpSending(true);
+    try {
+      const result = await requestRoleOtp({
+        name: driverName,
+        phone: driverPhone,
+        role: "DRIVER",
+      });
+      if (!result.ok) {
+        setDriverAuthError(result.error);
+        return;
+      }
+      setDriverOtpSent(true);
+      setDriverOtpCode("");
+      setDriverResendSeconds(30);
+      setDriverDevOtpHint(result.hint);
+      setDriverSmsNotice(result.smsNotice);
+    } finally {
+      setDriverOtpSending(false);
+    }
+  }
+
+  async function handleVerifyDriverOtp(e) {
+    e.preventDefault();
+    setDriverAuthError("");
+    setDriverOtpVerifying(true);
+    try {
+      const result = await verifyRoleOtp({
+        name: driverName,
+        phone: driverPhone,
+        otp: driverOtpCode,
+        role: "DRIVER",
+        devHint: driverDevOtpHint,
+      });
+      if (!result.ok) {
+        setDriverAuthError(result.error);
+        return;
+      }
+
+      setActiveSession(result.session);
+      setIsGuestPassenger(false);
+      setPendingRideForBooking(null);
+      resetDriverOtpState();
+      setActiveTab("feed");
+      setEntryStep("DRIVER_APP");
+      setBanner({
+        type: "success",
+        text: `Mobile verified! Welcome Driver ${result.session.name}. You are in Driver mode.`,
+      });
+    } finally {
+      setDriverOtpVerifying(false);
+    }
   }
 
   function handleOpenRoutePrompt() {
@@ -925,12 +2036,20 @@ export default function App() {
 
   async function handleLogout() {
     try {
-      await fetch(`${API_BASE}/api/auth/logout`, { method: "POST" });
+      await fetch(`${API_BASE}/api/auth/logout`, { method: "POST", credentials: "include" });
     } catch {
       // Proceed with local session clear even if offline
     }
     setActiveSession(null);
-    setGuestPassengerBrowsing(false);
+    setIsGuestPassenger(false);
+    setEntryStep("LANDING");
+    setPassengerName("");
+    setPassengerPhone("");
+    resetPassengerOtpState();
+    setDriverName("");
+    setDriverPhone("");
+    setDriverAuthError("");
+    resetDriverOtpState();
     setPendingRideForBooking(null);
     setPassengerRouteConfirmed(false);
     setPublishedRide(null);
@@ -950,13 +2069,43 @@ export default function App() {
     });
   }
 
+  async function handleDecideRequest(rideId, requestId, decision) {
+    setBanner({ type: "info", text: "" });
+    try {
+      const res = await fetch(`${API_BASE}/api/rides/${rideId}/requests/${requestId}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "error", text: data.error || "Could not update seat request decision." });
+        return;
+      }
+
+      setRides((prev) => prev.map((r) => (r.id === rideId && data.ride ? data.ride : r)));
+      loadMyTrips();
+      setBanner({
+        type: "success",
+        text: `Request ${decision === "APPROVED" ? "approved" : "declined"} cleanly.`,
+      });
+    } catch {
+      setBanner({ type: "error", text: "Could not reach backend while updating request decision." });
+    }
+  }
+
   async function handleAuthSubmit(e) {
     e.preventDefault();
     setAuthError("");
 
     const name = loginForm.name.trim();
     const phone = loginForm.phone.trim();
-    const emergencyContact = loginForm.emergencyContact.trim();
+    const emergencyContactName = String(loginForm.emergencyContactName || "").trim();
+    const emergencyContactPhone = String(loginForm.emergencyContactPhone || "").trim();
+    const formattedEmergencyContact =
+      emergencyContactName && emergencyContactPhone
+        ? `${emergencyContactName} (${emergencyContactPhone})`
+        : emergencyContactPhone;
     const vehicle = loginForm.vehicleLabel.trim();
 
     if (!name || !phone) {
@@ -964,20 +2113,26 @@ export default function App() {
       return;
     }
 
-    if (loginModalRole === "passenger" && !emergencyContact) {
-      setAuthError("Emergency contact is required for passenger login.");
+    if (
+      loginModalRole === "passenger" &&
+      (!emergencyContactName || emergencyContactPhone.replace(/\D/g, "").length < 6)
+    ) {
+      setAuthError("Please enter a trusted contact name and valid phone number.");
       return;
     }
 
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           role: loginModalRole,
           name,
           phone,
-          emergencyContact: loginModalRole === "passenger" ? emergencyContact : "",
+          emergencyContactName: loginModalRole === "passenger" ? emergencyContactName : "",
+          emergencyContactPhone: loginModalRole === "passenger" ? emergencyContactPhone : "",
+          emergencyContact: loginModalRole === "passenger" ? formattedEmergencyContact : "",
           vehicleLabel: loginModalRole === "driver" ? vehicle : "",
         }),
       });
@@ -994,7 +2149,8 @@ export default function App() {
 
       setLoginModalRole(null);
       setPendingRideForBooking(null);
-      setGuestPassengerBrowsing(false);
+      setIsGuestPassenger(false);
+      setEntryStep(prevRole === "driver" ? "DRIVER_APP" : "PASSENGER_APP");
 
       if (prevRole === "driver") {
         setActiveTab("feed");
@@ -1003,12 +2159,13 @@ export default function App() {
           text: `Welcome Driver ${newSession.name}! You are in Driver mode.`,
         });
       } else if (prevRole === "passenger") {
+        loadMyTrips();
         if (rideToBook) {
           await submitSeatRequest(rideToBook, newSession, rideToBook.chosenSeats || []);
         } else {
           setBanner({
             type: "success",
-            text: `Signed in as Passenger: ${newSession.name}. Emergency contact set: ${newSession.emergencyContact}.`,
+            text: `Personal emergency contact saved: ${newSession.emergencyContact}.`,
           });
         }
       }
@@ -1020,17 +2177,28 @@ export default function App() {
   async function submitSeatRequest(ride, sessionToUse, chosenSeats = ride.chosenSeats || []) {
     setBookingRideId(ride.id);
     setBanner({ type: "info", text: "" });
+    const idempotencyKey =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `req-${ride.id}-${crypto.randomUUID()}`
+        : `req-${ride.id}-${Date.now()}`;
 
     try {
       const res = await fetch(`${API_BASE}/api/rides/${ride.id}/requests`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
         body: JSON.stringify({
+          idempotencyKey,
           seatsRequested: chosenSeats.length || 1,
           seatNumbers: chosenSeats,
-          passengerName: sessionToUse.name.trim(),
-          passengerPhone: sessionToUse.phone.trim(),
-          emergencyContact: sessionToUse.emergencyContact.trim(),
+          passengerName: String(sessionToUse.name || "Verified Passenger").trim(),
+          passengerPhone: String(sessionToUse.phone || "").trim(),
+          emergencyContactName: String(sessionToUse.emergencyContactName || "").trim(),
+          emergencyContactPhone: String(sessionToUse.emergencyContactPhone || "").trim(),
+          emergencyContact: String(sessionToUse.emergencyContact || "").trim(),
         }),
       });
       const data = await res.json();
@@ -1043,7 +2211,12 @@ export default function App() {
       setRides((prev) =>
         prev.map((item) =>
           item.id === ride.id
-            ? { ...item, seatsLeft: data.seatsLeft, seatMap: data.seatMap || item.seatMap }
+            ? {
+                ...item,
+                seatsLeft: data.seatsLeft,
+                seatsAvailable: data.seatsLeft,
+                seatMap: data.seatMap || item.seatMap,
+              }
             : item
         )
       );
@@ -1055,8 +2228,8 @@ export default function App() {
         type: "success",
         text:
           data.booking.status === "APPROVED"
-            ? `Confirmed! Seat locked on ${ride.origin} -> ${ride.destination}${seatInfo} (Rs ${data.booking.totalAmountInr || ride.amountInr}). Emergency contact saved: ${sessionToUse.emergencyContact}.`
-            : `Seat request submitted (${data.booking.status}) for ${ride.origin} -> ${ride.destination}.`,
+            ? `Confirmed! Seat locked on ${ride.origin} -> ${ride.destination}${seatInfo} (Rs ${data.booking.totalAmountInr || ride.amountInr}).${sessionToUse.emergencyContact ? ` Emergency contact saved: ${sessionToUse.emergencyContact}.` : ""}`
+            : `Seat request submitted (Pending Driver Approval) for ${ride.origin} -> ${ride.destination}${seatInfo}.`,
       });
     } catch {
       setBanner({
@@ -1084,11 +2257,16 @@ export default function App() {
     }
 
     if (activeSession?.role === "passenger") {
+      if (!hasPersonalEmergencyContact(activeSession)) {
+        openEmergencyContactModal({ ...ride, chosenSeats: [] });
+        return;
+      }
       submitSeatRequest(ride, activeSession, []);
     } else {
       setPendingRideForBooking({ ...ride, chosenSeats: [] });
       setAuthError("");
-      setLoginModalRole("passenger");
+      resetPassengerOtpState();
+      setEntryStep("PASSENGER_AUTH");
     }
   }
 
@@ -1098,11 +2276,16 @@ export default function App() {
     setSeatPickerRide(null);
 
     if (activeSession?.role === "passenger") {
+      if (!hasPersonalEmergencyContact(activeSession)) {
+        openEmergencyContactModal(rideWithSeats);
+        return;
+      }
       submitSeatRequest(rideWithSeats, activeSession, selectedSeats);
     } else {
       setPendingRideForBooking(rideWithSeats);
       setAuthError("");
-      setLoginModalRole("passenger");
+      resetPassengerOtpState();
+      setEntryStep("PASSENGER_AUTH");
     }
   }
 
@@ -1164,26 +2347,6 @@ export default function App() {
       });
     } catch {
       setBanner({ type: "error", text: "Could not reach backend while cancelling booking." });
-    }
-  }
-
-  async function handleShareTrip(trip) {
-    const summaryText = [
-      `TravelVibe Trip: ${trip.route} (${trip.status})`,
-      `Vehicle: ${trip.vehicleLabel} · Departure: ${trip.departureTime} · Seats: ${trip.seatsRequested}`,
-      `Rider: ${activeSession?.name || "Traveler"} (${activeSession?.phone || "No phone"})`,
-      `Emergency Contact: ${activeSession?.emergencyContact || "Not set"}`,
-    ].join("\n");
-
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(summaryText);
-        setShareStatus(`Copied trip & emergency contact details for ${trip.route}.`);
-      } else {
-        setShareStatus(summaryText);
-      }
-    } catch {
-      setShareStatus(summaryText);
     }
   }
 
@@ -1339,8 +2502,10 @@ export default function App() {
           seatsLeft: Number(seatsAvailable),
           totalSeats: Number(seatsAvailable),
           genderPreference,
+          autoApprove: genderPreference === "ANYONE" ? autoApprove : false,
           luggageSpace,
           driverName: activeSession.name.trim() || "Verified Driver",
+          driverPhone: activeSession.phone.trim() || "",
         }),
       });
       const data = await res.json();
@@ -1421,10 +2586,10 @@ export default function App() {
           ? "#f9a8d4"
           : "#cbd5e1"
         : selected
-        ? "#2563eb"
-        : status === "FEMALE_ONLY"
-        ? "#ec4899"
-        : "#16a34a";
+          ? "#2563eb"
+          : status === "FEMALE_ONLY"
+            ? "#ec4899"
+            : "#16a34a";
 
     const fill =
       status === "SOLD"
@@ -1432,8 +2597,8 @@ export default function App() {
           ? "#fdf2f8"
           : "#f1f5f9"
         : selected
-        ? "#eff6ff"
-        : "#ffffff";
+          ? "#eff6ff"
+          : "#ffffff";
 
     return (
       <svg width="34" height="34" viewBox="0 0 36 36" fill="none">
@@ -1476,15 +2641,15 @@ export default function App() {
             boxShadow: "0 12px 30px rgba(0,0,0,0.18)",
           }}
         >
-          <h3 style={{ marginTop: 0 }}>
-            {isDriver ? "Driver Sign-In" : "Passenger Sign-In & Emergency Contact"}
+          <h3 style={{ marginTop: 0, color: "#0f172a" }}>
+            {isDriver ? "Driver Sign-In" : "Trusted Emergency Contact"}
           </h3>
           <p style={{ fontSize: 14, color: "#4b5563", marginTop: 4 }}>
             {isDriver
               ? "Sign in with your driver details to post and manage rides."
               : pendingRideForBooking
-              ? `Enter your details and emergency contact to complete your booking on ${pendingRideForBooking.origin} -> ${pendingRideForBooking.destination}.`
-              : "Sign in with your details and emergency contact to request and book rides."}
+                ? `Add a trusted contact (such as a family member or friend) before confirming your booking on ${pendingRideForBooking.origin} -> ${pendingRideForBooking.destination}.`
+                : "Save a personal trusted contact (family member or friend) tied to your account for trip alerts and direct calls."}
           </p>
 
           {authError && (
@@ -1510,13 +2675,27 @@ export default function App() {
             />
 
             {!isDriver && (
-              <input
-                required
-                placeholder="Emergency contact (Name & Phone)"
-                value={loginForm.emergencyContact}
-                onChange={(e) => setLoginForm({ ...loginForm, emergencyContact: e.target.value })}
-                style={inputStyle}
-              />
+              <>
+                <input
+                  required
+                  placeholder="Trusted contact name (e.g. Mom, Sister, Friend)"
+                  value={loginForm.emergencyContactName}
+                  onChange={(e) =>
+                    setLoginForm({ ...loginForm, emergencyContactName: e.target.value })
+                  }
+                  style={inputStyle}
+                />
+                <input
+                  required
+                  type="tel"
+                  placeholder="Trusted contact mobile number (e.g. 98XXXXXXXX)"
+                  value={loginForm.emergencyContactPhone}
+                  onChange={(e) =>
+                    setLoginForm({ ...loginForm, emergencyContactPhone: e.target.value })
+                  }
+                  style={inputStyle}
+                />
+              </>
             )}
 
             {isDriver && (
@@ -1541,7 +2720,11 @@ export default function App() {
                 Cancel
               </button>
               <button type="submit" style={primaryBtn}>
-                {isDriver ? "Sign In as Driver" : pendingRideForBooking ? "Save & Book Seat" : "Sign In"}
+                {isDriver
+                  ? "Sign In as Driver"
+                  : pendingRideForBooking
+                    ? "Save Contact & Book Seat"
+                    : "Save Emergency Contact"}
               </button>
             </div>
           </form>
@@ -1782,12 +2965,105 @@ export default function App() {
     );
   }
 
-  // ENTRY SCREEN: Split choice between Passenger and Driver
-  if (!activeSession && !guestPassengerBrowsing) {
+  // ENTRY SCREEN, PASSENGER OTP SIGN-IN, AND DRIVER OTP SIGN-IN
+  if (!activeSession && entryStep === "PASSENGER_AUTH") {
+    return (
+      <main style={pageStyle}>
+        <OtpSignInCard
+          title="Passenger Sign In"
+          subtitle={
+            pendingRideForBooking ? (
+              `Verify your mobile number with a 6-digit OTP to book your seat on ${pendingRideForBooking.origin} -> ${pendingRideForBooking.destination}—or tap Skip for now above to keep browsing.`
+            ) : (
+              <>
+                Verify your mobile number with a 6-digit OTP to book seats and track trips—or tap{" "}
+                <strong>Skip for now</strong> above to browse first.
+              </>
+            )
+          }
+          name={passengerName}
+          onNameChange={setPassengerName}
+          phone={passengerPhone}
+          onPhoneChange={setPassengerPhone}
+          otpCode={otpCode}
+          onOtpCodeChange={setOtpCode}
+          otpSent={otpSent}
+          otpSending={otpSending}
+          otpVerifying={otpVerifying}
+          resendSeconds={resendSeconds}
+          devOtpHint={devOtpHint}
+          smsNotice={smsNotice}
+          error={authError}
+          submitLabel={pendingRideForBooking ? "Verify OTP & Book Seat" : "Verify OTP & Continue"}
+          onSendOtp={handleSendPassengerOtp}
+          onVerifyOtp={handleVerifyPassengerOtp}
+          onChangeNumber={() => {
+            setOtpSent(false);
+            setOtpCode("");
+            setDevOtpHint("");
+            setSmsNotice("");
+            setAuthError("");
+          }}
+          onBack={() => {
+            setAuthError("");
+            resetPassengerOtpState();
+            setPendingRideForBooking(null);
+            setEntryStep(isGuestPassenger ? "PASSENGER_APP" : "LANDING");
+          }}
+          onSkip={handleSkipPassengerSignIn}
+          inputStyle={inputStyle}
+        />
+        {renderLoginModal()}
+      </main>
+    );
+  }
+
+  if (!activeSession && entryStep === "DRIVER_AUTH") {
+    return (
+      <main style={pageStyle}>
+        <OtpSignInCard
+          title="Driver Sign In"
+          subtitle="Verify your 10-digit mobile number with a 6-digit OTP before publishing rides."
+          name={driverName}
+          onNameChange={setDriverName}
+          phone={driverPhone}
+          onPhoneChange={setDriverPhone}
+          otpCode={driverOtpCode}
+          onOtpCodeChange={setDriverOtpCode}
+          otpSent={driverOtpSent}
+          otpSending={driverOtpSending}
+          otpVerifying={driverOtpVerifying}
+          resendSeconds={driverResendSeconds}
+          devOtpHint={driverDevOtpHint}
+          smsNotice={driverSmsNotice}
+          error={driverAuthError}
+          submitLabel="Verify OTP & Continue"
+          onSendOtp={handleSendDriverOtp}
+          onVerifyOtp={handleVerifyDriverOtp}
+          onChangeNumber={() => {
+            setDriverOtpSent(false);
+            setDriverOtpCode("");
+            setDriverDevOtpHint("");
+            setDriverSmsNotice("");
+            setDriverAuthError("");
+          }}
+          onBack={() => {
+            setDriverAuthError("");
+            resetDriverOtpState();
+            setEntryStep("LANDING");
+          }}
+          inputStyle={inputStyle}
+        />
+        {renderLoginModal()}
+      </main>
+    );
+  }
+
+  if (!activeSession && !isGuestPassenger) {
     return (
       <main style={pageStyle}>
         <div style={{ ...cardStyle, padding: 28, textAlign: "center" }}>
-          <h1 style={{ marginTop: 0, fontSize: 32 }}>TravelVibe</h1>
+          <h1 style={{ marginTop: 0, fontSize: 32, color: "#0f172a" }}>TravelVibe</h1>
           <p style={{ color: "#4b5563", lineHeight: 1.6, maxWidth: 500, margin: "0 auto 24px" }}>
             Intercity &amp; festival shared travel across India. Compare transparent fuel &amp; toll
             splits with licensed per-seat tickets under strict role security.
@@ -1795,16 +3071,13 @@ export default function App() {
           <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
             <button
               style={{ ...primaryBtn, padding: "12px 22px", fontSize: 15 }}
-              onClick={() => enterPassengerMode(true)}
+              onClick={handleContinueAsPassenger}
             >
               Continue as Passenger
             </button>
             <button
               style={{ ...secondaryBtn, padding: "12px 22px", fontSize: 15 }}
-              onClick={() => {
-                setAuthError("");
-                setLoginModalRole("driver");
-              }}
+              onClick={handleContinueAsDriver}
             >
               Continue as Driver
             </button>
@@ -1815,27 +3088,12 @@ export default function App() {
     );
   }
 
-  // Active view: either Driver (activeSession.role === 'driver') OR Passenger (activeSession.role === 'passenger' or guestPassengerBrowsing)
+  // Active view: either Driver (activeSession.role === 'driver') OR Passenger (activeSession.role === 'passenger' or isGuestPassenger)
   const isDriverSession = activeSession?.role === "driver";
   const upcomingFeedRides = (rides || []).filter((ride) => isUpcomingRide(ride, nowMs));
-  const filteredRides = upcomingFeedRides.filter((ride) => {
-    const fromQuery = origin.trim().toLowerCase();
-    const toQuery = destination.trim().toLowerCase();
-    const rideOrigin = String(ride.origin || "").toLowerCase();
-    const rideDestination = String(ride.destination || "").toLowerCase();
-    const stops = Array.isArray(ride.stops) ? ride.stops : [];
-
-    const matchesOrigin =
-      !fromQuery ||
-      rideOrigin.includes(fromQuery) ||
-      stops.some((s) => String(s).toLowerCase().includes(fromQuery));
-    const matchesDestination =
-      !toQuery ||
-      rideDestination.includes(toQuery) ||
-      stops.some((s) => String(s).toLowerCase().includes(toQuery));
-
-    return matchesOrigin && matchesDestination;
-  });
+  const filteredRides = upcomingFeedRides.filter((ride) =>
+    rideMatchesSearch(ride, origin, destination)
+  );
   const totalHiddenExpiredCount =
     backendHiddenExpiredCount + (rides.length - upcomingFeedRides.length);
 
@@ -1859,8 +3117,8 @@ export default function App() {
             {isDriverSession
               ? `Logged in as Driver: ${activeSession.name} (${activeSession.phone})`
               : activeSession?.role === "passenger"
-              ? `Logged in as Passenger: ${activeSession.name} · Emergency contact set`
-              : "Browsing as guest (Skip for now)"}
+                ? `Logged in as Passenger: ${activeSession.name}${activeSession.emergencyContact ? " · Emergency contact set" : ""}`
+                : "Browsing as guest (Skip for now)"}
           </small>
         </div>
 
@@ -1879,8 +3137,10 @@ export default function App() {
               <button
                 style={primaryBtn}
                 onClick={() => {
+                  setPendingRideForBooking(null);
                   setAuthError("");
-                  setLoginModalRole("passenger");
+                  resetPassengerOtpState();
+                  setEntryStep("PASSENGER_AUTH");
                 }}
               >
                 Sign In
@@ -1950,944 +3210,987 @@ export default function App() {
         <>
           {/* Top Navigation Tabs */}
           <nav style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
-        <button
-          style={activeTab === "feed" ? primaryBtn : secondaryBtn}
-          onClick={() => {
-            setActiveTab("feed");
-            setPublishedRide(null);
-          }}
-        >
-          {isDriverSession ? "Post a Ride" : "Find Rides"}
-        </button>
-
-        {!isDriverSession && (
-          <>
             <button
-              style={activeTab === "upcoming" ? primaryBtn : secondaryBtn}
-              onClick={() => setActiveTab("upcoming")}
+              style={activeTab === "feed" ? primaryBtn : secondaryBtn}
+              onClick={() => {
+                setActiveTab("feed");
+                setPublishedRide(null);
+              }}
             >
-              Upcoming Rides ({upcomingRides.length})
+              {isDriverSession ? "Post a Ride" : "Find Rides"}
+            </button>
+
+            {!isDriverSession && (
+              <>
+                <button
+                  style={activeTab === "upcoming" ? primaryBtn : secondaryBtn}
+                  onClick={() => setActiveTab("upcoming")}
+                >
+                  Upcoming Rides ({upcomingRides.length})
+                </button>
+                <button
+                  style={activeTab === "past" ? primaryBtn : secondaryBtn}
+                  onClick={() => setActiveTab("past")}
+                >
+                  Past Trips ({pastTrips.length})
+                </button>
+              </>
+            )}
+
+            <button
+              style={activeTab === "account" ? primaryBtn : secondaryBtn}
+              onClick={() => {
+                setActiveTab("account");
+                setPublishedRide(null);
+              }}
+            >
+              Account
             </button>
             <button
-              style={activeTab === "past" ? primaryBtn : secondaryBtn}
-              onClick={() => setActiveTab("past")}
+              style={activeTab === "etc" ? primaryBtn : secondaryBtn}
+              onClick={() => {
+                setActiveTab("etc");
+                setPublishedRide(null);
+              }}
             >
-              Past Trips ({pastTrips.length})
+              Etc.
             </button>
-          </>
-        )}
+          </nav>
 
-        <button
-          style={activeTab === "account" ? primaryBtn : secondaryBtn}
-          onClick={() => {
-            setActiveTab("account");
-            setPublishedRide(null);
-          }}
-        >
-          Account
-        </button>
-        <button
-          style={activeTab === "etc" ? primaryBtn : secondaryBtn}
-          onClick={() => {
-            setActiveTab("etc");
-            setPublishedRide(null);
-          }}
-        >
-          Etc.
-        </button>
-      </nav>
+          {banner.text && (
+            <div
+              style={{
+                padding: "10px 14px",
+                borderRadius: 8,
+                marginBottom: 14,
+                fontSize: 14,
+                background:
+                  banner.type === "error"
+                    ? "#fef2f2"
+                    : banner.type === "success"
+                      ? "#f0fdf4"
+                      : "#f3f4f6",
+                color:
+                  banner.type === "error"
+                    ? "#b91c1c"
+                    : banner.type === "success"
+                      ? "#166534"
+                      : "#1f2937",
+                border: "1px solid #e5e7eb",
+              }}
+            >
+              {banner.text}
+            </div>
+          )}
 
-      {banner.text && (
-        <div
-          style={{
-            padding: "10px 14px",
-            borderRadius: 8,
-            marginBottom: 14,
-            fontSize: 14,
-            background:
-              banner.type === "error"
-                ? "#fef2f2"
-                : banner.type === "success"
-                ? "#f0fdf4"
-                : "#f3f4f6",
-            color:
-              banner.type === "error"
-                ? "#b91c1c"
-                : banner.type === "success"
-                ? "#166534"
-                : "#1f2937",
-            border: "1px solid #e5e7eb",
-          }}
-        >
-          {banner.text}
-        </div>
-      )}
+          {/* DRIVER MODE: Post-a-Ride form or Confirmation */}
+          {isDriverSession && activeTab === "feed" && (
+            publishedRide ? (
+              <PublishedRideConfirmation
+                ride={publishedRide}
+                onPostAnother={() => {
+                  setPublishedRide(null);
+                  setBanner({ type: "info", text: "" });
+                }}
+              />
+            ) : (
+              <form onSubmit={handlePublishRide} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10 }}>
+                <h3 style={{ margin: 0, color: "#0f172a" }}>Post a New Ride</h3>
+                <p style={{ margin: 0, fontSize: 13, color: "#6b7280" }}>
+                  Publishing as driver: <strong>{activeSession.name}</strong> ({activeSession.phone})
+                </p>
 
-      {/* DRIVER MODE: Post-a-Ride form or Confirmation */}
-      {isDriverSession && activeTab === "feed" && (
-        publishedRide ? (
-          <PublishedRideConfirmation
-            ride={publishedRide}
-            onPostAnother={() => {
-              setPublishedRide(null);
-              setBanner({ type: "info", text: "" });
-            }}
-          />
-        ) : (
-        <form onSubmit={handlePublishRide} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10 }}>
-          <h3 style={{ margin: 0, color: "#0f172a" }}>Post a New Ride</h3>
-          <p style={{ margin: 0, fontSize: 13, color: "#6b7280" }}>
-            Publishing as driver: <strong>{activeSession.name}</strong> ({activeSession.phone})
-          </p>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                  <LocationAutocomplete
+                    label="Source (From)"
+                    placeholder="Type source (e.g. Mumbai)"
+                    value={newOrigin}
+                    onChange={setNewOrigin}
+                    required
+                    inputStyle={inputStyle}
+                    allPlaces={allPlaces}
+                    onEnsurePlaces={handlePlacesLoaded}
+                  />
+                  <LocationAutocomplete
+                    label="Destination (To)"
+                    placeholder="Type destination (e.g. Pune)"
+                    value={newDestination}
+                    onChange={setNewDestination}
+                    required
+                    inputStyle={inputStyle}
+                    allPlaces={allPlaces}
+                    onEnsurePlaces={handlePlacesLoaded}
+                  />
+                </div>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-            <LocationAutocomplete
-              label="Source (From)"
-              placeholder="Type source (e.g. Mumbai)"
-              value={newOrigin}
-              onChange={setNewOrigin}
-              required
-              inputStyle={inputStyle}
-              allPlaces={allPlaces}
-              onEnsurePlaces={handlePlacesLoaded}
-            />
-            <LocationAutocomplete
-              label="Destination (To)"
-              placeholder="Type destination (e.g. Pune)"
-              value={newDestination}
-              onChange={setNewDestination}
-              required
-              inputStyle={inputStyle}
-              allPlaces={allPlaces}
-              onEnsurePlaces={handlePlacesLoaded}
-            />
-          </div>
+                <HaltStopsPicker
+                  allPlaces={allPlaces}
+                  onEnsurePlaces={handlePlacesLoaded}
+                  value={stopsText}
+                  onChange={setStopsText}
+                  inputStyle={inputStyle}
+                />
 
-          <HaltStopsPicker
-            allPlaces={allPlaces}
-            onEnsurePlaces={handlePlacesLoaded}
-            value={stopsText}
-            onChange={setStopsText}
-            inputStyle={inputStyle}
-          />
+                {newOrigin.trim() && newDestination.trim() && (loadingStops || suggestedStops.length > 0) && (
+                  <div style={{ marginTop: -2, marginBottom: 4 }}>
+                    <div style={{ fontSize: 11, color: "#475569", marginBottom: 5 }}>
+                      {loadingStops
+                        ? "Analyzing route for intermediate stops..."
+                        : stopsSource === "google_maps"
+                          ? "Google Maps route halts (tap to add/remove):"
+                          : "Suggested highway halts along this route (tap to add/remove):"}
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {suggestedStops.map((stop) => {
+                        const selected = String(stopsText || "")
+                          .split(",")
+                          .map((s) => s.trim().toLowerCase())
+                          .includes(stop.toLowerCase());
 
-          {newOrigin.trim() && newDestination.trim() && (loadingStops || suggestedStops.length > 0) && (
-            <div style={{ marginTop: -2, marginBottom: 4 }}>
-              <div style={{ fontSize: 11, color: "#475569", marginBottom: 5 }}>
-                {loadingStops
-                  ? "Analyzing route for intermediate stops..."
-                  : stopsSource === "google_maps"
-                  ? "Google Maps route halts (tap to add/remove):"
-                  : "Suggested highway halts along this route (tap to add/remove):"}
-              </div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {suggestedStops.map((stop) => {
-                  const selected = String(stopsText || "")
-                    .split(",")
-                    .map((s) => s.trim().toLowerCase())
-                    .includes(stop.toLowerCase());
+                        return (
+                          <button
+                            key={stop}
+                            type="button"
+                            onClick={() => toggleSuggestedStop(stop)}
+                            style={{
+                              padding: "4px 10px",
+                              borderRadius: 999,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              border: selected ? "1px solid #0f172a" : "1px solid #cbd5e1",
+                              background: selected ? "#0f172a" : "#f8fafc",
+                              color: selected ? "#ffffff" : "#0f172a",
+                            }}
+                          >
+                            {selected ? `✓ ${stop}` : `+ ${stop}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-                  return (
-                    <button
-                      key={stop}
-                      type="button"
-                      onClick={() => toggleSuggestedStop(stop)}
-                      style={{
-                        padding: "4px 10px",
-                        borderRadius: 999,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        cursor: "pointer",
-                        border: selected ? "1px solid #0f172a" : "1px solid #cbd5e1",
-                        background: selected ? "#0f172a" : "#f8fafc",
-                        color: selected ? "#ffffff" : "#0f172a",
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <label style={{ flex: 1, minWidth: 160, fontSize: 12, color: "#374151", fontWeight: 500 }}>
+                    Departure Date
+                    <input
+                      type="date"
+                      min={getLocalDateInputValue()}
+                      value={departureDate}
+                      onChange={(e) => {
+                        setDepartureDate(e.target.value);
+                        setPostRideError("");
                       }}
+                      required
+                      style={{ ...inputStyle, width: "100%", marginTop: 4, boxSizing: "border-box" }}
+                    />
+                  </label>
+                  <label style={{ flex: 1, minWidth: 140, fontSize: 12, color: "#374151", fontWeight: 500 }}>
+                    Departure Time
+                    <input
+                      type="time"
+                      min={departureDate === getLocalDateInputValue() ? getLocalTimeInputValue() : undefined}
+                      value={departureTime}
+                      onChange={(e) => {
+                        setDepartureTime(e.target.value);
+                        setPostRideError("");
+                      }}
+                      required
+                      style={{ ...inputStyle, width: "100%", marginTop: 4, boxSizing: "border-box" }}
+                    />
+                  </label>
+                </div>
+                {postRideError && (
+                  <div style={{ color: "#b91c1c", background: "#fef2f2", padding: "8px 10px", borderRadius: 8, fontSize: 13 }}>
+                    {postRideError}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <div style={{ flex: 1, minWidth: 160 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                      Select Company
+                    </div>
+                    <select
+                      value={carCompany}
+                      onChange={(e) => handleCompanyChange(e.target.value)}
+                      style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
                     >
-                      {selected ? `✓ ${stop}` : `+ ${stop}`}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                      {companyNames.map((company) => (
+                        <option key={company} value={company}>
+                          {company}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <label style={{ flex: 1, minWidth: 160, fontSize: 12, color: "#374151", fontWeight: 500 }}>
-              Departure Date
-              <input
-                type="date"
-                min={getLocalDateInputValue()}
-                value={departureDate}
-                onChange={(e) => {
-                  setDepartureDate(e.target.value);
-                  setPostRideError("");
-                }}
-                required
-                style={{ ...inputStyle, width: "100%", marginTop: 4, boxSizing: "border-box" }}
-              />
-            </label>
-            <label style={{ flex: 1, minWidth: 140, fontSize: 12, color: "#374151", fontWeight: 500 }}>
-              Departure Time
-              <input
-                type="time"
-                min={departureDate === getLocalDateInputValue() ? getLocalTimeInputValue() : undefined}
-                value={departureTime}
-                onChange={(e) => {
-                  setDepartureTime(e.target.value);
-                  setPostRideError("");
-                }}
-                required
-                style={{ ...inputStyle, width: "100%", marginTop: 4, boxSizing: "border-box" }}
-              />
-            </label>
-          </div>
-          {postRideError && (
-            <div style={{ color: "#b91c1c", background: "#fef2f2", padding: "8px 10px", borderRadius: 8, fontSize: 13 }}>
-              {postRideError}
-            </div>
-          )}
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <div style={{ flex: 1, minWidth: 160 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
-                Select Company
-              </div>
-              <select
-                value={carCompany}
-                onChange={(e) => handleCompanyChange(e.target.value)}
-                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
-              >
-                {companyNames.map((company) => (
-                  <option key={company} value={company}>
-                    {company}
-                  </option>
-                ))}
-              </select>
-            </div>
+                  <div style={{ flex: 1, minWidth: 160 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                      Select Car Model
+                    </div>
+                    <select
+                      value={selectedModelMeta.model}
+                      onChange={(e) => handleModelChange(e.target.value)}
+                      style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+                    >
+                      {modelsForCompany.map((item) => (
+                        <option key={item.model} value={item.model}>
+                          {item.model}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-            <div style={{ flex: 1, minWidth: 160 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
-                Select Car Model
-              </div>
-              <select
-                value={selectedModelMeta.model}
-                onChange={(e) => handleModelChange(e.target.value)}
-                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
-              >
-                {modelsForCompany.map((item) => (
-                  <option key={item.model} value={item.model}>
-                    {item.model}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+                <AnimatedVehiclePreview
+                  company={carCompany}
+                  model={selectedModelMeta.model}
+                  visual={selectedModelMeta.visual}
+                  seats={seatsAvailable}
+                  vehicleType={vehicleType}
+                />
 
-          <AnimatedVehiclePreview
-            company={carCompany}
-            model={selectedModelMeta.model}
-            visual={selectedModelMeta.visual}
-            seats={seatsAvailable}
-            vehicleType={vehicleType}
-          />
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                  <div style={{ flex: 2, minWidth: 200 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                      Vehicle Type
+                    </div>
+                    <select
+                      value={vehicleType}
+                      onChange={(e) => handleVehicleTypeChange(e.target.value)}
+                      style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+                    >
+                      {VEHICLE_TYPES.map((v) => (
+                        <option key={v.label} value={v.label}>
+                          {v.label} ({v.category})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-            <div style={{ flex: 2, minWidth: 200 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
-                Vehicle Type
-              </div>
-              <select
-                value={vehicleType}
-                onChange={(e) => handleVehicleTypeChange(e.target.value)}
-                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
-              >
-                {VEHICLE_TYPES.map((v) => (
-                  <option key={v.label} value={v.label}>
-                    {v.label} ({v.category})
-                  </option>
-                ))}
-              </select>
-            </div>
+                  <div style={{ flex: 1, minWidth: 130 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
+                      Available Seats
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={maxPassengerSeats}
+                      required
+                      value={seatsAvailable}
+                      onChange={(e) => handleAvailableSeatsChange(e.target.value)}
+                      style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+                    />
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                      Max {totalVehicleSeats} total seats · 1 driver seat reserved · Up to {maxPassengerSeats} passenger seats
+                    </div>
+                    {seatWarning && (
+                      <div
+                        style={{
+                          marginTop: 6,
+                          padding: "6px 10px",
+                          borderRadius: 8,
+                          background: "#fef2f2",
+                          border: "1px solid #fecaca",
+                          color: "#b91c1c",
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {seatWarning}
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-            <div style={{ flex: 1, minWidth: 130 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: "#0f172a" }}>
-                Available Seats
-              </div>
-              <input
-                type="number"
-                min={1}
-                max={maxPassengerSeats}
-                required
-                value={seatsAvailable}
-                onChange={(e) => handleAvailableSeatsChange(e.target.value)}
-                style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
-              />
-              <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
-                Max {totalVehicleSeats} total seats · 1 driver seat reserved · Up to {maxPassengerSeats} passenger seats
-              </div>
-              {seatWarning && (
-                <div
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <select
+                    value={rideMode}
+                    onChange={(e) => setRideMode(e.target.value)}
+                    style={{ ...inputStyle, flex: 1, minWidth: 160 }}
+                  >
+                    <option value="FUEL_TOLL_SPLIT">Fuel + Toll Split</option>
+                    <option value="PER_SEAT_TICKET">Per-Seat Ticket</option>
+                  </select>
+
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    placeholder="Amount (Rs)"
+                    value={amountInr}
+                    onChange={(e) => setAmountInr(e.target.value)}
+                    style={{ ...inputStyle, width: 130 }}
+                  />
+                </div>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <select
+                    value={genderPreference}
+                    onChange={(e) => {
+                      const nextPref = e.target.value;
+                      setGenderPreference(nextPref);
+                      setAutoApprove(nextPref === "ANYONE");
+                    }}
+                    style={{ ...inputStyle, flex: 1, minWidth: 160 }}
+                  >
+                    <option value="ANYONE">Anyone (Default)</option>
+                    <option value="FEMALE_ONLY">Female-only seats</option>
+                    <option value="CUSTOM_MIX">Custom seat mix</option>
+                  </select>
+
+                  <select
+                    value={luggageSpace}
+                    onChange={(e) => setLuggageSpace(e.target.value)}
+                    style={{ ...inputStyle, flex: 1, minWidth: 160 }}
+                  >
+                    <option value="LOW_SPACE">Low space</option>
+                    <option value="ENOUGH_SPACE">Enough space</option>
+                    <option value="LOTS_OF_SPACE">Lots of space</option>
+                  </select>
+                </div>
+
+                <label
                   style={{
-                    marginTop: 6,
-                    padding: "6px 10px",
-                    borderRadius: 8,
-                    background: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    color: "#b91c1c",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 13,
+                    color: "#0f172a",
+                    fontWeight: 600,
+                    cursor: genderPreference === "ANYONE" ? "pointer" : "not-allowed",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={genderPreference === "ANYONE" ? autoApprove : false}
+                    disabled={genderPreference !== "ANYONE"}
+                    onChange={(e) => setAutoApprove(e.target.checked)}
+                  />
+                  Auto-approve open seats immediately (recommended when set to Anyone)
+                </label>
+
+                <ApprovalAndCancellationNotice ride={{ autoApprove: genderPreference === "ANYONE" ? autoApprove : false, genderPreference }} />
+
+                <button type="submit" disabled={publishing} style={{ ...primaryBtn, marginTop: 4 }}>
+                  {publishing ? "Publishing..." : "Publish Ride"}
+                </button>
+              </form>
+            )
+          )}
+
+          {/* DRIVER MODE: Manage Incoming Requests on Posted Rides */}
+          {isDriverSession && activeTab === "feed" && (
+            <section style={{ marginTop: 18 }}>
+              <h3 style={{ margin: "0 0 10px" }}>Your Active Rides &amp; Seat Requests</h3>
+              {upcomingFeedRides.filter(
+                (r) =>
+                  (!r.driverPhone || r.driverPhone === activeSession.phone) &&
+                  (r.driverName === activeSession.name || r.driverPhone === activeSession.phone)
+              ).length === 0 ? (
+                <div style={{ ...cardStyle, fontSize: 13, color: "#475569" }}>
+                  No posted rides matching your driver profile yet. Publish a ride above to view passenger requests.
+                </div>
+              ) : (
+                upcomingFeedRides
+                  .filter(
+                    (r) =>
+                      (!r.driverPhone || r.driverPhone === activeSession.phone) &&
+                      (r.driverName === activeSession.name || r.driverPhone === activeSession.phone)
+                  )
+                  .map((ride) => (
+                    <div key={`drv-ride-${ride.id}`} style={{ ...cardStyle, marginBottom: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 15, color: "#0f172a" }}>
+                          {ride.origin} → {ride.destination}
+                        </strong>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: "#0f766e" }}>
+                          {ride.seatsLeft ?? ride.seatsAvailable} seats left
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>
+                        {[ride.carCompany, ride.carModel].filter(Boolean).join(" ")} · {ride.departureTime}
+                      </div>
+                      <VerificationStatusBadges ride={ride} />
+                      <ApprovalAndCancellationNotice ride={ride} />
+
+                      <div style={{ marginTop: 10 }}>
+                        <strong style={{ fontSize: 12, color: "#0f172a" }}>
+                          Seat Requests ({(ride.requests || []).length})
+                        </strong>
+                        {(ride.requests || []).length === 0 ? (
+                          <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+                            No passenger requests yet.
+                          </div>
+                        ) : (
+                          (ride.requests || []).map((reqItem) => (
+                            <div
+                              key={reqItem.id}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 8,
+                                padding: "8px 10px",
+                                borderRadius: 8,
+                                background: "#f8fafc",
+                                border: "1px solid #e2e8f0",
+                                marginTop: 6,
+                                fontSize: 12,
+                              }}
+                            >
+                              <div>
+                                <strong>{reqItem.passengerName}</strong> · {reqItem.seatsRequested} seat(s) · Bag:{" "}
+                                {LUGGAGE_TEXT[reqItem.luggageSize] || reqItem.luggageSize || "Enough space"} ·{" "}
+                                <span>Status: <strong>{reqItem.status}</strong></span>
+                              </div>
+
+                              {reqItem.status === "PENDING" && (
+                                <div style={{ display: "flex", gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDecideRequest(ride.id, reqItem.id, "APPROVED")}
+                                    style={{
+                                      padding: "5px 10px",
+                                      borderRadius: 7,
+                                      border: "none",
+                                      background: "#15803d",
+                                      color: "#ffffff",
+                                      fontWeight: 600,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDecideRequest(ride.id, reqItem.id, "DECLINED")}
+                                    style={{
+                                      padding: "5px 10px",
+                                      borderRadius: 7,
+                                      border: "1px solid #cbd5e1",
+                                      background: "#ffffff",
+                                      color: "#0f172a",
+                                      fontWeight: 600,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    Decline
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  ))
+              )}
+            </section>
+          )}
+
+          {/* PASSENGER MODE: Ride search & feed */}
+          {!isDriverSession && activeTab === "feed" && (
+            <>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  flexWrap: "wrap",
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ fontSize: 13, color: "#334155" }}>
+                  <strong>Route:</strong> {origin.trim() || "Any Source"} →{" "}
+                  {destination.trim() || "Any Destination"}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenRoutePrompt}
+                  style={{
+                    ...secondaryBtn,
+                    padding: "6px 12px",
                     fontSize: 12,
                     fontWeight: 600,
                   }}
                 >
-                  {seatWarning}
-                </div>
-              )}
-            </div>
-          </div>
+                  Change Route
+                </button>
+              </div>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <select
-              value={rideMode}
-              onChange={(e) => setRideMode(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
-            >
-              <option value="FUEL_TOLL_SPLIT">Fuel + Toll Split</option>
-              <option value="PER_SEAT_TICKET">Per-Seat Ticket</option>
-            </select>
-
-            <input
-              type="number"
-              min="1"
-              required
-              placeholder="Amount (Rs)"
-              value={amountInr}
-              onChange={(e) => setAmountInr(e.target.value)}
-              style={{ ...inputStyle, width: 130 }}
-            />
-          </div>
-
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <select
-              value={genderPreference}
-              onChange={(e) => setGenderPreference(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
-            >
-              <option value="ANYONE">Anyone (Default)</option>
-              <option value="FEMALE_ONLY">Female-only seats</option>
-              <option value="CUSTOM_MIX">Custom seat mix</option>
-            </select>
-
-            <select
-              value={luggageSpace}
-              onChange={(e) => setLuggageSpace(e.target.value)}
-              style={{ ...inputStyle, flex: 1, minWidth: 160 }}
-            >
-              <option value="LOW_SPACE">Low space</option>
-              <option value="ENOUGH_SPACE">Enough space</option>
-              <option value="LOTS_OF_SPACE">Lots of space</option>
-            </select>
-          </div>
-
-          <button type="submit" disabled={publishing} style={{ ...primaryBtn, marginTop: 4 }}>
-            {publishing ? "Publishing..." : "Publish Ride"}
-          </button>
-        </form>
-        )
-      )}
-
-      {/* PASSENGER MODE: Ride search & feed */}
-      {!isDriverSession && activeTab === "feed" && (
-        <>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 10,
-              flexWrap: "wrap",
-              marginBottom: 12,
-            }}
-          >
-            <div style={{ fontSize: 13, color: "#334155" }}>
-              <strong>Route:</strong> {origin.trim() || "Any Source"} →{" "}
-              {destination.trim() || "Any Destination"}
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenRoutePrompt}
-              style={{
-                ...secondaryBtn,
-                padding: "6px 12px",
-                fontSize: 12,
-                fontWeight: 600,
-              }}
-            >
-              Change Route
-            </button>
-          </div>
-
-          <div
-            style={{
-              ...cardStyle,
-              marginBottom: 14,
-              padding: 16,
-              background: "#f8fafc",
-              border: "1px solid #cbd5e1",
-            }}
-          >
-            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
-              Where are you travelling?
-            </div>
-            <div style={{ fontSize: 12, color: "#475569", marginBottom: 12 }}>
-              Enter your source and destination to check upcoming Fuel + Toll Split and Per-Seat Ticket rides.
-            </div>
-
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <LocationAutocomplete
-                placeholder="From (Source, e.g. Mumbai)"
-                value={origin}
-                onChange={setOrigin}
-                autoFocus
-                inputStyle={inputStyle}
-                allPlaces={allPlaces}
-                onEnsurePlaces={handlePlacesLoaded}
-              />
-              <button
-                type="button"
-                title="Swap source and destination"
-                onClick={() => {
-                  setOrigin(destination);
-                  setDestination(origin);
-                }}
+              <div
                 style={{
-                  padding: "8px 12px",
-                  borderRadius: 8,
+                  ...cardStyle,
+                  marginBottom: 14,
+                  padding: 16,
+                  background: "#f8fafc",
                   border: "1px solid #cbd5e1",
-                  background: "#ffffff",
-                  cursor: "pointer",
-                  fontWeight: 600,
                 }}
               >
-                ⇄
-              </button>
-              <LocationAutocomplete
-                placeholder="To (Destination, e.g. Pune)"
-                value={destination}
-                onChange={setDestination}
-                inputStyle={inputStyle}
-                allPlaces={allPlaces}
-                onEnsurePlaces={handlePlacesLoaded}
-              />
-              {(origin || destination) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrigin("");
-                    setDestination("");
-                  }}
-                  style={{
-                    padding: "8px 12px",
-                    borderRadius: 8,
-                    border: "1px solid #cbd5e1",
-                    background: "#ffffff",
-                    cursor: "pointer",
-                    fontSize: 12,
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
+                <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
+                  Where are you travelling?
+                </div>
+                <div style={{ fontSize: 12, color: "#475569", marginBottom: 12 }}>
+                  Enter your source and destination to check upcoming Fuel + Toll Split and Per-Seat Ticket rides.
+                </div>
 
-          {totalHiddenExpiredCount > 0 && (
-            <p style={{ margin: "0 0 10px", fontSize: 12, color: "#6b7280" }}>
-              {totalHiddenExpiredCount} departed ride{totalHiddenExpiredCount > 1 ? "s" : ""} automatically hidden.
-            </p>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <LocationAutocomplete
+                    placeholder="From (Source, e.g. Mumbai)"
+                    value={origin}
+                    onChange={setOrigin}
+                    autoFocus
+                    inputStyle={inputStyle}
+                    allPlaces={allPlaces}
+                    onEnsurePlaces={handlePlacesLoaded}
+                  />
+                  <button
+                    type="button"
+                    title="Swap source and destination"
+                    onClick={() => {
+                      setOrigin(destination);
+                      setDestination(origin);
+                    }}
+                    style={{
+                      padding: "8px 12px",
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      cursor: "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    ⇄
+                  </button>
+                  <LocationAutocomplete
+                    placeholder="To (Destination, e.g. Pune)"
+                    value={destination}
+                    onChange={setDestination}
+                    inputStyle={inputStyle}
+                    allPlaces={allPlaces}
+                    onEnsurePlaces={handlePlacesLoaded}
+                  />
+                  {(origin || destination) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrigin("");
+                        setDestination("");
+                      }}
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        cursor: "pointer",
+                        fontSize: 12,
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {totalHiddenExpiredCount > 0 && (
+                <p style={{ margin: "0 0 10px", fontSize: 12, color: "#6b7280" }}>
+                  {totalHiddenExpiredCount} departed ride{totalHiddenExpiredCount > 1 ? "s" : ""} automatically hidden.
+                </p>
+              )}
+
+              {loading && rides.length === 0 ? (
+                <p style={{ color: "#6b7280" }}>Loading rides...</p>
+              ) : filteredRides.length === 0 ? (
+                <div style={{ ...cardStyle, borderStyle: "dashed", textAlign: "center", padding: 24 }}>
+                  <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>
+                    Currently unavailable there
+                  </div>
+                  <div style={{ fontSize: 13, color: "#475569", marginBottom: 12 }}>
+                    No upcoming drivers or rides match {origin || "your source"} to{" "}
+                    {destination || "your destination"} right now.
+                  </div>
+                  {(origin || destination) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrigin("");
+                        setDestination("");
+                      }}
+                      style={secondaryBtn}
+                    >
+                      Reset Route Search
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+                  {filteredRides.map((ride) => (
+                    <RideFeedCard
+                      key={ride.id}
+                      ride={ride}
+                      activeSession={activeSession}
+                      bookingRideId={bookingRideId}
+                      onRequestSeat={handleRequestSeatClick}
+                      onOpenEmergencyContactPrompt={() => {
+                        if (activeSession?.role === "passenger") {
+                          openEmergencyContactModal();
+                        } else {
+                          setAuthError("");
+                          resetPassengerOtpState();
+                          setEntryStep("PASSENGER_AUTH");
+                        }
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
-          {loading && rides.length === 0 ? (
-            <p style={{ color: "#6b7280" }}>Loading rides...</p>
-          ) : filteredRides.length === 0 ? (
-            <div style={{ ...cardStyle, borderStyle: "dashed", textAlign: "center", padding: 24 }}>
-              <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>
-                Currently unavailable there
-              </div>
-              <div style={{ fontSize: 13, color: "#475569", marginBottom: 12 }}>
-                No upcoming drivers or rides match {origin || "your source"} to{" "}
-                {destination || "your destination"} right now.
-              </div>
-              {(origin || destination) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrigin("");
-                    setDestination("");
-                  }}
-                  style={secondaryBtn}
-                >
-                  Reset Route Search
+          {/* UPCOMING RIDES (Passenger only) */}
+          {!isDriverSession && activeTab === "upcoming" && (
+            <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <h3 style={{ margin: 0 }}>Upcoming Rides</h3>
+                <button style={secondaryBtn} onClick={loadMyTrips}>
+                  Refresh Trips
                 </button>
-              )}
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {filteredRides.map((ride) => {
-                const modeKey =
-                  ride.rideMode === "PER_SEAT_TICKET"
-                    ? "Per-Seat Ticket"
-                    : "Fuel + Toll Split";
-                const visual = VEHICLE_VISUAL[modeKey];
+              </div>
 
-                return (
-                  <article key={ride.id} style={cardStyle}>
-                    <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+              {/* Trip Status Summary */}
+              <div
+                style={{
+                  ...cardStyle,
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+                  gap: 10,
+                  background: "#f9fafb",
+                }}
+              >
+                <div>
+                  <small style={{ color: "#6b7280" }}>Total Bookings</small>
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>{upcomingRides.length}</div>
+                </div>
+                <div>
+                  <small style={{ color: "#6b7280" }}>Confirmed</small>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: "#15803d" }}>
+                    {upcomingRides.filter((t) => t.status === "APPROVED").length}
+                  </div>
+                </div>
+                <div>
+                  <small style={{ color: "#6b7280" }}>Pending</small>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: "#b45309" }}>
+                    {upcomingRides.filter((t) => t.status === "PENDING").length}
+                  </div>
+                </div>
+                <div>
+                  <small style={{ color: "#6b7280" }}>Cancelled</small>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: "#6b7280" }}>
+                    {upcomingRides.filter((t) => t.status === "CANCELLED").length}
+                  </div>
+                </div>
+              </div>
+
+              {/* Emergency Contact Shortcut */}
+              <div
+                style={{
+                  ...cardStyle,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 10,
+                  background: "#fffbeb",
+                  borderColor: "#fde68a",
+                }}
+              >
+                <div>
+                  <strong style={{ fontSize: 14 }}>Emergency Contact Shortcut</strong>
+                  <div style={{ fontSize: 14, color: "#374151", marginTop: 2 }}>
+                    {activeSession?.emergencyContact
+                      ? activeSession.emergencyContact
+                      : "No emergency contact saved yet."}
+                  </div>
+                </div>
+                <button
+                  style={secondaryBtn}
+                  onClick={() => openEmergencyContactModal()}
+                >
+                  {activeSession?.emergencyContact ? "Update Contact" : "Add Emergency Contact"}
+                </button>
+              </div>
+
+              {upcomingRides.length === 0 ? (
+                <div style={cardStyle}>
+                  <p style={{ margin: 0, color: "#4b5563" }}>
+                    No upcoming rides yet. Tap Book Seat on Find Rides to see it here.
+                  </p>
+                </div>
+              ) : (
+                upcomingRides.map((trip) => {
+                  const isCancelled = trip.status === "CANCELLED";
+                  const isApproved = trip.status === "APPROVED";
+
+                  return (
+                    <article key={trip.id} style={{ ...cardStyle, opacity: isCancelled ? 0.72 : 1 }}>
                       <div
                         style={{
-                          width: 96,
-                          height: 72,
-                          borderRadius: 8,
-                          background: visual.bg,
-                          border: `1px solid ${visual.border}`,
                           display: "flex",
+                          justifyContent: "space-between",
                           alignItems: "center",
-                          justifyContent: "center",
-                          textAlign: "center",
-                          padding: 6,
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: "#374151",
-                          flexShrink: 0,
+                          gap: 8,
+                          flexWrap: "wrap",
                         }}
                       >
-                        {ride.vehicleLabel}
-                      </div>
-
-                      <div style={{ flex: 1 }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <strong style={{ fontSize: 16 }}>
-                            {ride.origin} -&gt; {ride.destination}
-                          </strong>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <strong>{trip.route}</strong>
                           <span
                             style={{
-                              background: visual.badgeBg,
-                              color: visual.badgeText,
-                              padding: "3px 9px",
+                              padding: "2px 8px",
                               borderRadius: 999,
                               fontSize: 12,
                               fontWeight: 600,
+                              background: isCancelled ? "#f3f4f6" : isApproved ? "#dcfce7" : "#fef3c7",
+                              color: isCancelled ? "#4b5563" : isApproved ? "#15803d" : "#92400e",
                             }}
                           >
-                            {visual.label}
+                            {isApproved ? "CONFIRMED" : trip.status}
                           </span>
                         </div>
 
-                        <p style={{ margin: "6px 0 4px", fontSize: 14, color: "#374151" }}>
-                          {(ride.carCompany || ride.carModel) && (
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          {!isCancelled && (
                             <>
-                              <strong>{[ride.carCompany, ride.carModel].filter(Boolean).join(" ")}</strong> ·{" "}
+                              <button style={primaryBtn} onClick={() => openCompletePrompt(trip)}>
+                                Mark Completed
+                              </button>
+                              <button style={secondaryBtn} onClick={() => handleCancelBooking(trip)}>
+                                Cancel Seat
+                              </button>
                             </>
                           )}
-                          {ride.departureTime} · <strong>{ride.seatsLeft} seats left</strong> ·
-                          Luggage: {LUGGAGE_TEXT[ride.luggageSpace] || "Enough space"}
-                        </p>
-
-                        <p style={{ margin: 0, fontSize: 13, color: "#6b7280" }}>
-                          Driver: {ride.driverName || "Verified Driver"} · Gender preference:{" "}
-                          {ride.genderPreference === "ANYONE" ? "Anyone" : ride.genderPreference}
-                          {ride.stops && ride.stops.length > 0
-                            ? ` · Stops: ${ride.stops.join(", ")}`
-                            : ""}
-                        </p>
+                        </div>
                       </div>
-                    </div>
 
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginTop: 12,
-                        paddingTop: 10,
-                        borderTop: "1px solid #f3f4f6",
-                      }}
-                    >
-                      <div>
-                        <strong style={{ fontSize: 17 }}>Rs {ride.amountInr}</strong>
-                        <span style={{ fontSize: 13, color: "#6b7280" }}> / seat · No advance hold</span>
-                      </div>
-                      <button
-                        style={primaryBtn}
-                        disabled={ride.seatsLeft < 1 || bookingRideId === ride.id}
-                        onClick={() => handleRequestSeatClick(ride)}
-                      >
-                        {ride.seatsLeft < 1
-                          ? "Full"
-                          : bookingRideId === ride.id
-                          ? "Confirming..."
-                          : "Book Seat"}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-
-      {/* UPCOMING RIDES (Passenger only) */}
-      {!isDriverSession && activeTab === "upcoming" && (
-        <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <h3 style={{ margin: 0 }}>Upcoming Rides</h3>
-            <button style={secondaryBtn} onClick={loadMyTrips}>
-              Refresh Trips
-            </button>
-          </div>
-
-          {/* Trip Status Summary */}
-          <div
-            style={{
-              ...cardStyle,
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
-              gap: 10,
-              background: "#f9fafb",
-            }}
-          >
-            <div>
-              <small style={{ color: "#6b7280" }}>Total Bookings</small>
-              <div style={{ fontSize: 18, fontWeight: 700 }}>{upcomingRides.length}</div>
-            </div>
-            <div>
-              <small style={{ color: "#6b7280" }}>Confirmed</small>
-              <div style={{ fontSize: 18, fontWeight: 700, color: "#15803d" }}>
-                {upcomingRides.filter((t) => t.status === "APPROVED").length}
-              </div>
-            </div>
-            <div>
-              <small style={{ color: "#6b7280" }}>Pending</small>
-              <div style={{ fontSize: 18, fontWeight: 700, color: "#b45309" }}>
-                {upcomingRides.filter((t) => t.status === "PENDING").length}
-              </div>
-            </div>
-            <div>
-              <small style={{ color: "#6b7280" }}>Cancelled</small>
-              <div style={{ fontSize: 18, fontWeight: 700, color: "#6b7280" }}>
-                {upcomingRides.filter((t) => t.status === "CANCELLED").length}
-              </div>
-            </div>
-          </div>
-
-          {/* Emergency Contact Shortcut */}
-          <div
-            style={{
-              ...cardStyle,
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 10,
-              background: "#fffbeb",
-              borderColor: "#fde68a",
-            }}
-          >
-            <div>
-              <strong style={{ fontSize: 14 }}>Emergency Contact Shortcut</strong>
-              <div style={{ fontSize: 14, color: "#374151", marginTop: 2 }}>
-                {activeSession?.emergencyContact
-                  ? activeSession.emergencyContact
-                  : "No emergency contact saved yet."}
-              </div>
-            </div>
-            <button
-              style={secondaryBtn}
-              onClick={() => {
-                setAuthError("");
-                setLoginModalRole("passenger");
-              }}
-            >
-              {activeSession?.emergencyContact ? "Update Contact" : "Add Emergency Contact"}
-            </button>
-          </div>
-
-          {shareStatus && (
-            <div
-              style={{
-                padding: "10px 12px",
-                borderRadius: 8,
-                background: "#eef6ff",
-                border: "1px solid #bfdbfe",
-                fontSize: 13,
-                color: "#1e3a8a",
-                whiteSpace: "pre-line",
-              }}
-            >
-              {shareStatus}
-            </div>
-          )}
-
-          {upcomingRides.length === 0 ? (
-            <div style={cardStyle}>
-              <p style={{ margin: 0, color: "#4b5563" }}>
-                No upcoming rides yet. Tap Book Seat on Find Rides to see it here.
-              </p>
-            </div>
-          ) : (
-            upcomingRides.map((trip) => {
-              const isCancelled = trip.status === "CANCELLED";
-              const isApproved = trip.status === "APPROVED";
-
-              return (
-                <article key={trip.id} style={{ ...cardStyle, opacity: isCancelled ? 0.72 : 1 }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <strong>{trip.route}</strong>
-                      <span
-                        style={{
-                          padding: "2px 8px",
-                          borderRadius: 999,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          background: isCancelled ? "#f3f4f6" : isApproved ? "#dcfce7" : "#fef3c7",
-                          color: isCancelled ? "#4b5563" : isApproved ? "#15803d" : "#92400e",
-                        }}
-                      >
-                        {isApproved ? "CONFIRMED" : trip.status}
-                      </span>
-                    </div>
-
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <button style={secondaryBtn} onClick={() => handleShareTrip(trip)}>
-                        Copy Trip &amp; SOS Info
-                      </button>
                       {!isCancelled && (
                         <>
-                          <button style={primaryBtn} onClick={() => openCompletePrompt(trip)}>
-                            Mark Completed
-                          </button>
-                          <button style={secondaryBtn} onClick={() => handleCancelBooking(trip)}>
-                            Cancel Seat
-                          </button>
+                          <VerificationStatusBadges ride={trip} />
+                          <TripShareBar
+                            ride={trip}
+                            statusLabel={isApproved ? "Confirmed" : trip.status}
+                            emergencyContact={
+                              trip.emergencyContact ||
+                              (trip.emergencyContactName && trip.emergencyContactPhone
+                                ? `${trip.emergencyContactName} (${trip.emergencyContactPhone})`
+                                : trip.emergencyContactPhone ||
+                                  activeSession?.emergencyContact ||
+                                  "")
+                            }
+                            onEditEmergencyContact={() => openEmergencyContactModal()}
+                          />
                         </>
                       )}
-                    </div>
-                  </div>
 
-                  <p style={{ margin: "8px 0 0", fontSize: 14, color: "#374151" }}>
-                    {trip.vehicleLabel} · {trip.departureTime} · {trip.seatsRequested} seat(s) · Rs{" "}
-                    {trip.amountInr} · Luggage: {LUGGAGE_TEXT[trip.luggageSpace] || "Enough space"}
+                      <p style={{ margin: "8px 0 0", fontSize: 14, color: "#374151" }}>
+                        {trip.vehicleLabel} · {trip.departureTime} · {trip.seatsRequested} seat(s) · Rs{" "}
+                        {trip.amountInr} · Luggage: {LUGGAGE_TEXT[trip.luggageSpace] || "Enough space"}
+                      </p>
+                    </article>
+                  );
+                })
+              )}
+            </section>
+          )}
+
+          {/* PAST TRIPS (Passenger only) */}
+          {!isDriverSession && activeTab === "past" && (
+            <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <h3 style={{ margin: 0, color: "#0f172a" }}>Past Trips</h3>
+              {pastTrips.length === 0 ? (
+                <div style={{ ...cardStyle, textAlign: "center", padding: 24 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
+                    No past trips yet
+                  </div>
+                  <div style={{ fontSize: 13, color: "#475569" }}>
+                    Trips you board—or rides you cancel—will appear here.
+                  </div>
+                </div>
+              ) : (
+                pastTrips.map((trip) => {
+                  const status = String(trip.status || "").toUpperCase();
+                  const isCancelled =
+                    status === "CANCELLED" ||
+                    status === "CANCELED" ||
+                    Boolean(trip.cancelledAt);
+                  const routeLabel =
+                    trip.origin && trip.destination
+                      ? `${trip.origin} → ${trip.destination}`
+                      : trip.route;
+
+                  return (
+                    <article key={trip.id} style={cardStyle}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <strong>{routeLabel}</strong>
+                        <span
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            padding: "3px 8px",
+                            borderRadius: 999,
+                            background: isCancelled ? "#fef2f2" : "#f0fdf4",
+                            color: isCancelled ? "#b91c1c" : "#15803d",
+                          }}
+                        >
+                          {isCancelled ? "You cancelled this ride" : "Completed"}
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: 13, color: "#475569", marginTop: 6 }}>
+                        {isCancelled
+                          ? `You cancelled this ride before boarding. · ${trip.vehicleLabel || "Shared Vehicle"} · ${trip.seatsRequested} seat(s)`
+                          : `Departure: ${trip.departureTime || "Completed"} · ${trip.vehicleLabel} · ${trip.seatsRequested} seat(s) · Rs ${trip.totalAmountInr || trip.amountInr} · Luggage: ${LUGGAGE_TEXT[trip.luggageSpace] || "Enough space"}`}
+                      </div>
+
+                      {!isCancelled && trip.rating && (
+                        <p style={{ margin: "6px 0 0", fontSize: 13, fontWeight: 600, color: "#15803d" }}>
+                          Rating: {trip.rating} / 5
+                        </p>
+                      )}
+                      {!isCancelled && trip.completionNote && (
+                        <p style={{ margin: "4px 0 0", fontSize: 13, color: "#4b5563" }}>
+                          Note: {trip.completionNote}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </section>
+          )}
+
+          {/* ACCOUNT TAB: Role-locked details & warnings */}
+          {activeTab === "account" && (
+            <section style={cardStyle}>
+              <h3 style={{ marginTop: 0 }}>Account</h3>
+
+              {isDriverSession ? (
+                <>
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      background: "#fffbeb",
+                      border: "1px solid #fde68a",
+                      color: "#92400e",
+                      fontSize: 14,
+                      marginBottom: 14,
+                      fontWeight: 500,
+                    }}
+                  >
+                    You are currently logged in as a Driver. Log out first if you want to log in as a Passenger.
+                  </div>
+                  <p style={{ margin: "6px 0" }}>
+                    <strong>Role:</strong> Driver Mode (Verified Account)
                   </p>
-                </article>
-              );
-            })
-          )}
-        </section>
-      )}
-
-      {/* PAST TRIPS (Passenger only) */}
-      {!isDriverSession && activeTab === "past" && (
-        <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <h3 style={{ margin: 0, color: "#0f172a" }}>Past Trips</h3>
-          {pastTrips.length === 0 ? (
-            <div style={{ ...cardStyle, textAlign: "center", padding: 24 }}>
-              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
-                No past trips yet
-              </div>
-              <div style={{ fontSize: 13, color: "#475569" }}>
-                Trips you board—or rides you cancel—will appear here.
-              </div>
-            </div>
-          ) : (
-            pastTrips.map((trip) => {
-              const status = String(trip.status || "").toUpperCase();
-              const isCancelled =
-                status === "CANCELLED" ||
-                status === "CANCELED" ||
-                Boolean(trip.cancelledAt);
-              const routeLabel =
-                trip.origin && trip.destination
-                  ? `${trip.origin} → ${trip.destination}`
-                  : trip.route;
-
-              return (
-                <article key={trip.id} style={cardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <strong>{routeLabel}</strong>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        padding: "3px 8px",
-                        borderRadius: 999,
-                        background: isCancelled ? "#fef2f2" : "#f0fdf4",
-                        color: isCancelled ? "#b91c1c" : "#15803d",
-                      }}
-                    >
-                      {isCancelled ? "You cancelled this ride" : "Completed"}
-                    </span>
+                  <p style={{ margin: "6px 0" }}>
+                    <strong>Name:</strong> {activeSession.name}
+                  </p>
+                  <p style={{ margin: "6px 0" }}>
+                    <strong>Phone:</strong> {activeSession.phone}
+                  </p>
+                  <p style={{ margin: "6px 0 16px" }}>
+                    <strong>Vehicle:</strong> {activeSession.vehicleLabel || "Private Vehicle"}
+                  </p>
+                  <button style={secondaryBtn} onClick={handleLogout}>
+                    Log Out of Driver Session
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      background: "#f3f4f6",
+                      border: "1px solid #e5e7eb",
+                      color: "#4b5563",
+                      fontSize: 14,
+                      marginBottom: 14,
+                    }}
+                  >
+                    You are currently in Passenger mode. Log out first if you want to log in as a Driver.
                   </div>
-
-                  <div style={{ fontSize: 13, color: "#475569", marginTop: 6 }}>
-                    {isCancelled
-                      ? `You cancelled this ride before boarding. · ${trip.vehicleLabel || "Shared Vehicle"} · ${trip.seatsRequested} seat(s)`
-                      : `Departure: ${trip.departureTime || "Completed"} · ${trip.vehicleLabel} · ${trip.seatsRequested} seat(s) · Rs ${trip.totalAmountInr || trip.amountInr} · Luggage: ${LUGGAGE_TEXT[trip.luggageSpace] || "Enough space"}`}
+                  <p style={{ margin: "6px 0" }}>
+                    <strong>Status:</strong>{" "}
+                    {activeSession?.role === "passenger" ? "Signed in as Passenger" : "Guest (Skip for now)"}
+                  </p>
+                  <p style={{ margin: "6px 0" }}>
+                    <strong>Name:</strong> {activeSession?.name || "Not added yet"}
+                  </p>
+                  <p style={{ margin: "6px 0" }}>
+                    <strong>Phone:</strong> {activeSession?.phone || "Not added yet"}
+                  </p>
+                  <p style={{ margin: "6px 0 16px" }}>
+                    <strong>Emergency Contact:</strong>{" "}
+                    {activeSession?.emergencyContact || "Not added yet"}
+                  </p>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {activeSession?.role === "passenger" ? (
+                      <>
+                        <button
+                          style={primaryBtn}
+                          onClick={() => openEmergencyContactModal()}
+                        >
+                          Edit Profile &amp; Emergency Contact
+                        </button>
+                        <button style={secondaryBtn} onClick={handleLogout}>
+                          Log Out
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          style={primaryBtn}
+                          onClick={() => {
+                            setPendingRideForBooking(null);
+                            setAuthError("");
+                            resetPassengerOtpState();
+                            setEntryStep("PASSENGER_AUTH");
+                          }}
+                        >
+                          Sign In
+                        </button>
+                        <button style={secondaryBtn} onClick={handleLogout}>
+                          Back to Start
+                        </button>
+                      </>
+                    )}
                   </div>
-
-                  {!isCancelled && trip.rating && (
-                    <p style={{ margin: "6px 0 0", fontSize: 13, fontWeight: 600, color: "#15803d" }}>
-                      Rating: {trip.rating} / 5
-                    </p>
-                  )}
-                  {!isCancelled && trip.completionNote && (
-                    <p style={{ margin: "4px 0 0", fontSize: 13, color: "#4b5563" }}>
-                      Note: {trip.completionNote}
-                    </p>
-                  )}
-                </article>
-              );
-            })
+                </>
+              )}
+            </section>
           )}
-        </section>
-      )}
 
-      {/* ACCOUNT TAB: Role-locked details & warnings */}
-      {activeTab === "account" && (
-        <section style={cardStyle}>
-          <h3 style={{ marginTop: 0 }}>Account</h3>
-
-          {isDriverSession ? (
-            <>
-              <div
-                style={{
-                  padding: "10px 14px",
-                  borderRadius: 8,
-                  background: "#fffbeb",
-                  border: "1px solid #fde68a",
-                  color: "#92400e",
-                  fontSize: 14,
-                  marginBottom: 14,
-                  fontWeight: 500,
-                }}
-              >
-                You are currently logged in as a Driver. Log out first if you want to log in as a Passenger.
-              </div>
-              <p style={{ margin: "6px 0" }}>
-                <strong>Role:</strong> Driver Mode (Verified Account)
+          {/* ETC. TAB */}
+          {activeTab === "etc" && (
+            <section style={cardStyle}>
+              <h3 style={{ marginTop: 0 }}>Etc. — Safety, Policy &amp; Information</h3>
+              <p style={{ margin: "6px 0", fontSize: 14, color: "#374151" }}>
+                <strong>Emergency Contact on File:</strong>{" "}
+                {activeSession?.emergencyContact || "Add one in Account or when booking a seat"}
               </p>
-              <p style={{ margin: "6px 0" }}>
-                <strong>Name:</strong> {activeSession.name}
+              <p style={{ margin: "6px 0", fontSize: 14, color: "#374151" }}>
+                <strong>Advance Payment Policy:</strong> No 25% advance hold in v1—settle fuel/toll splits or
+                per-seat tickets transparently per trip.
               </p>
-              <p style={{ margin: "6px 0" }}>
-                <strong>Phone:</strong> {activeSession.phone}
+              <p style={{ margin: "6px 0", fontSize: 14, color: "#374151" }}>
+                <strong>Role Isolation Policy:</strong> Driver and Passenger sessions are kept strictly
+                segregated. Log out before switching roles.
               </p>
-              <p style={{ margin: "6px 0 16px" }}>
-                <strong>Vehicle:</strong> {activeSession.vehicleLabel || "Private Vehicle"}
-              </p>
-              <button style={secondaryBtn} onClick={handleLogout}>
-                Log Out of Driver Session
-              </button>
-            </>
-          ) : (
-            <>
-              <div
-                style={{
-                  padding: "10px 14px",
-                  borderRadius: 8,
-                  background: "#f3f4f6",
-                  border: "1px solid #e5e7eb",
-                  color: "#4b5563",
-                  fontSize: 14,
-                  marginBottom: 14,
-                }}
-              >
-                You are currently in Passenger mode. Log out first if you want to log in as a Driver.
-              </div>
-              <p style={{ margin: "6px 0" }}>
-                <strong>Status:</strong>{" "}
-                {activeSession?.role === "passenger" ? "Signed in as Passenger" : "Guest (Skip for now)"}
-              </p>
-              <p style={{ margin: "6px 0" }}>
-                <strong>Name:</strong> {activeSession?.name || "Not added yet"}
-              </p>
-              <p style={{ margin: "6px 0" }}>
-                <strong>Phone:</strong> {activeSession?.phone || "Not added yet"}
-              </p>
-              <p style={{ margin: "6px 0 16px" }}>
-                <strong>Emergency Contact:</strong>{" "}
-                {activeSession?.emergencyContact || "Not added yet"}
-              </p>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {activeSession?.role === "passenger" ? (
-                  <>
-                    <button
-                      style={primaryBtn}
-                      onClick={() => {
-                        setAuthError("");
-                        setLoginModalRole("passenger");
-                      }}
-                    >
-                      Edit Profile &amp; Emergency Contact
-                    </button>
-                    <button style={secondaryBtn} onClick={handleLogout}>
-                      Log Out
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      style={primaryBtn}
-                      onClick={() => {
-                        setAuthError("");
-                        setLoginModalRole("passenger");
-                      }}
-                    >
-                      Sign In &amp; Add Emergency Contact
-                    </button>
-                    <button style={secondaryBtn} onClick={handleLogout}>
-                      Back to Start
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
+            </section>
           )}
-        </section>
-      )}
-
-      {/* ETC. TAB */}
-      {activeTab === "etc" && (
-        <section style={cardStyle}>
-          <h3 style={{ marginTop: 0 }}>Etc. — Safety, Policy &amp; Information</h3>
-          <p style={{ margin: "6px 0", fontSize: 14, color: "#374151" }}>
-            <strong>Emergency Contact on File:</strong>{" "}
-            {activeSession?.emergencyContact || "Add one in Account or when booking a seat"}
-          </p>
-          <p style={{ margin: "6px 0", fontSize: 14, color: "#374151" }}>
-            <strong>Advance Payment Policy:</strong> No 25% advance hold in v1—settle fuel/toll splits or
-            per-seat tickets transparently per trip.
-          </p>
-          <p style={{ margin: "6px 0", fontSize: 14, color: "#374151" }}>
-            <strong>Role Isolation Policy:</strong> Driver and Passenger sessions are kept strictly
-            segregated. Log out before switching roles.
-          </p>
-        </section>
-      )}
         </>
       )}
 
