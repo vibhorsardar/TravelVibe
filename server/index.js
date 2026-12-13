@@ -227,8 +227,8 @@ function buildDefaultSeatMap(basePrice = 650, totalSeats = 12, layoutPreset = "T
     layoutPreset === "MINIBUS_20"
       ? 20
       : layoutPreset === "TEMPO_12"
-      ? 12
-      : Math.max(1, Number(totalSeats || 12));
+        ? 12
+        : Math.max(1, Number(totalSeats || 12));
   const rowCount = Math.max(1, Math.ceil(effectiveSeats / 4));
 
   for (let r = 1; r <= rowCount; r++) {
@@ -242,8 +242,8 @@ function buildDefaultSeatMap(basePrice = 650, totalSeats = 12, layoutPreset = "T
           r === 1
             ? Number(basePrice) + 100
             : r === rowCount && rowCount > 1
-            ? Math.max(250, Number(basePrice) - 100)
-            : Number(basePrice);
+              ? Math.max(250, Number(basePrice) - 100)
+              : Number(basePrice);
 
         let status = "AVAILABLE";
         let occupantGender = null;
@@ -314,7 +314,7 @@ let dbTransactionQueue = Promise.resolve();
 /** Serialize state-mutating operations to prevent concurrent read-modify-write seat races. */
 function withDbTransaction(fn) {
   const run = dbTransactionQueue.then(() => fn());
-  dbTransactionQueue = run.catch(() => {});
+  dbTransactionQueue = run.catch(() => { });
   return run;
 }
 
@@ -436,8 +436,12 @@ function reserveRideSeats(ride, seatsRequested = 1) {
   return { ok: true, seatsRemaining: ride.seatsLeft };
 }
 
+function generatePickupPin() {
+  return String(crypto.randomInt(1000, 10000));
+}
+
 function generateSixDigitOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 /** Send a real OTP SMS via MSG91 when credentials are configured. */
@@ -524,6 +528,8 @@ app.post("/api/auth/send-otp", async (req, res) => {
     attempts: 0,
   });
 
+  const isProd = process.env.NODE_ENV === "production";
+
   try {
     const sentViaSms = await sendRealSmsOtp(phone, code);
     if (sentViaSms) {
@@ -535,14 +541,21 @@ app.post("/api/auth/send-otp", async (req, res) => {
         expiresInSeconds: 300,
       });
     }
+    if (isProd) {
+      otpStore.delete(rateKey);
+      otpCooldowns.delete(rateKey);
+      return res.status(503).json({ error: "OTP SMS service is not configured for production." });
+    }
   } catch (err) {
     logEvent("error", "otp_sms_failed", { role, phone: maskPhone(phone), error: err.message });
-    if (process.env.NODE_ENV === "production") {
+    if (isProd) {
+      otpStore.delete(rateKey);
+      otpCooldowns.delete(rateKey);
       return res.status(502).json({ error: "Unable to send OTP SMS right now. Please try again." });
     }
   }
 
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProd) {
     console.log(`[TravelVibe Dev OTP] ${role} +91${maskPhone(phone)}: ${code}`);
   }
   return res.json({
@@ -550,7 +563,7 @@ app.post("/api/auth/send-otp", async (req, res) => {
     delivery: "dev",
     message: `Dev OTP generated for +91 ${phone}`,
     expiresInSeconds: 300,
-    ...(process.env.NODE_ENV === "production" ? {} : { devOtp: code }),
+    ...(isProd ? {} : { devOtp: code }),
   });
 });
 
@@ -725,9 +738,9 @@ app.get("/api/rides", (req, res) => {
     const stopsList = Array.isArray(ride.stops)
       ? ride.stops.map((s) => String(s).toLowerCase())
       : String(ride.stops || "")
-          .split(",")
-          .map((s) => s.trim().toLowerCase())
-          .filter(Boolean);
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
     const originOk =
       !origin ||
       String(ride.origin || "").toLowerCase().includes(origin) ||
@@ -744,13 +757,16 @@ app.get("/api/rides", (req, res) => {
     driverPhone: ride.driverPhone ? maskPhone(ride.driverPhone) : "",
     requests: Array.isArray(ride.requests)
       ? ride.requests.map((r) => ({
-          id: r.id,
-          passengerName: r.passengerName,
-          seatsRequested: r.seatsRequested,
-          luggageSize: r.luggageSize,
-          status: r.status,
-          createdAt: r.createdAt,
-        }))
+        id: r.id,
+        passengerName: r.passengerName,
+        seatsRequested: r.seatsRequested,
+        boardingPoint: r.boardingPoint || ride.origin,
+        droppingPoint: r.droppingPoint || ride.destination,
+        luggageSize: r.luggageSize,
+        status: r.status,
+        payment: r.payment || null,
+        createdAt: r.createdAt,
+      }))
       : [],
   }));
 
@@ -810,7 +826,26 @@ app.post("/api/rides", (req, res) => {
     driverLicence = "",
   } = req.body || {};
 
-  const resolvedVehicle = String(vehicleLabel || vehicleType || "").trim();
+  const cleanCarCompany = String(
+    carCompany || req.body?.vehicleMake || req.body?.make || ""
+  ).trim();
+  const cleanCarModel = String(
+    carModel || req.body?.vehicleModel || req.body?.model || ""
+  ).trim();
+  const explicitCarName = String(
+    req.body?.carName || req.body?.vehicleName || ""
+  ).trim();
+  const cleanCarName =
+    explicitCarName ||
+    (cleanCarCompany && cleanCarModel
+      ? cleanCarModel.toLowerCase().startsWith(cleanCarCompany.toLowerCase())
+        ? cleanCarModel
+        : `${cleanCarCompany} ${cleanCarModel}`
+      : cleanCarModel || cleanCarCompany || "");
+
+  const resolvedVehicle = String(
+    vehicleType || req.body?.bodyType || vehicleLabel || cleanCarName || ""
+  ).trim();
   const resolvedAmount = Number(amountInr ?? pricePerSeat);
   const resolvedSeats = Number(seatsLeft ?? seatsAvailable);
 
@@ -828,13 +863,13 @@ app.post("/api/rides", (req, res) => {
     departureDate && departureTime
       ? `${departureDate} · ${departureTime}`
       : departureTime ||
-        new Date(departureAt).toLocaleString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: true,
-        });
+      new Date(departureAt).toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
 
   const resolvedGender = genderPreference || "ANYONE";
   const resolvedAutoApprove =
@@ -850,11 +885,12 @@ app.post("/api/rides", (req, res) => {
     departureDate: String(departureDate || departureAt.slice(0, 10)),
     departureTime: formattedLabel,
     departureAt,
-    carCompany: carCompany ? String(carCompany).trim() : "",
-    carModel: carModel ? String(carModel).trim() : "",
+    carCompany: cleanCarCompany,
+    carModel: cleanCarModel,
+    carName: cleanCarName,
     vehicleNumber: vehicleNumber ? String(vehicleNumber).trim() : "",
     vehicleType: resolvedVehicle,
-    vehicleLabel: resolvedVehicle,
+    vehicleLabel: cleanCarName || resolvedVehicle,
     rideMode: rideMode === "PER_SEAT_TICKET" ? "PER_SEAT_TICKET" : "FUEL_TOLL_SPLIT",
     amountInr: resolvedAmount,
     seatsAvailable: resolvedSeats,
@@ -891,6 +927,53 @@ app.post("/api/rides", (req, res) => {
 });
 
 // Request / instant-confirm a seat (transactional + idempotent)
+app.post("/api/payments/create-order", async (req, res) => {
+  const { rideId, seatsRequested = 1, seatNumbers = [], paymentMethod = "UPI" } = req.body || {};
+  const allowedMethods = ["UPI", "CARD", "NETBANKING"];
+  const normalizedMethod = allowedMethods.includes(String(paymentMethod || "").toUpperCase())
+    ? String(paymentMethod).toUpperCase()
+    : "UPI";
+
+  const outcome = await withDbTransaction(() => {
+    const db = readDb();
+    const ride = (db.rides || []).find((r) => r.id === rideId);
+    if (!ride) return { httpStatus: 404, body: { error: "Ride not found." } };
+
+    const chosenCodes = Array.isArray(seatNumbers) ? seatNumbers : [];
+    const seats = chosenCodes.length > 0 ? chosenCodes.length : Math.max(1, Number(seatsRequested) || 1);
+    const unitPrice = Number(ride.pricePerSeat ?? ride.amountInr ?? 0);
+    let fullAmount = unitPrice * seats;
+
+    if (ride.rideMode === "PER_SEAT_TICKET" && Array.isArray(ride.seatMap) && chosenCodes.length > 0) {
+      const allSeats = ride.seatMap.flatMap((row) => row.seats);
+      fullAmount = chosenCodes.reduce((sum, code) => {
+        const seat = allSeats.find((s) => s.code === code);
+        return sum + Number(seat?.price || unitPrice);
+      }, 0);
+    }
+
+    const order = {
+      orderId: `pay_100_${Date.now()}`,
+      rideId: ride.id,
+      seatsRequested: seats,
+      unitPrice,
+      totalAmount: fullAmount,
+      advancePercent: 100,
+      currency: "INR",
+      paymentMethod: normalizedMethod,
+      status: "PAID_100_ADVANCE",
+      createdAt: new Date().toISOString(),
+    };
+
+    db.paymentOrders = db.paymentOrders || [];
+    db.paymentOrders.unshift(order);
+    writeDb(db);
+    return { httpStatus: 201, body: { ok: true, order } };
+  });
+
+  res.status(outcome.httpStatus).json(outcome.body);
+});
+
 app.post("/api/rides/:id/requests", async (req, res) => {
   const idempotencyKey = String(
     req.header("idempotency-key") || req.body?.idempotencyKey || req.body?.idempotency_key || ""
@@ -984,6 +1067,8 @@ app.post("/api/rides/:id/requests", async (req, res) => {
     const bookingId = `req-${Date.now()}`;
     const createdAt = new Date().toISOString();
     const emergency = normalizeEmergencyContact(req.body);
+    const boardingPoint = String(req.body?.boardingPoint || ride.origin || "").trim();
+    const droppingPoint = String(req.body?.droppingPoint || ride.destination || "").trim();
     const passengerPhone = String(req.body.passengerPhone || "").trim();
     const passengerDigits = passengerPhone.replace(/\D/g, "");
 
@@ -1000,13 +1085,31 @@ app.post("/api/rides/:id/requests", async (req, res) => {
       }
     }
 
+    const paymentMethodRaw = String(req.body?.paymentMethod || "UPI").toUpperCase();
+    const paymentMethod = ["UPI", "CARD", "NETBANKING"].includes(paymentMethodRaw)
+      ? paymentMethodRaw
+      : "UPI";
+    const paymentOrderId = String(req.body?.paymentOrderId || `pay_100_${Date.now()}`).trim();
+    const pickupPin = generatePickupPin();
+    const payment = {
+      orderId: paymentOrderId,
+      method: paymentMethod,
+      advancePercent: 100,
+      amountPaid: totalAmountInr,
+      status: status === "APPROVED" ? "PAID_100_ADVANCE" : "AUTHORIZED_PENDING_APPROVAL",
+      refundAmount: 0,
+      policy: "100% refund if driver does not show up; no refund if passenger does not show up.",
+    };
+
     const booking = {
       id: bookingId,
       rideId: ride.id,
       idempotencyKey: idempotencyKey || undefined,
       origin: ride.origin,
       destination: ride.destination,
-      route: `${ride.origin} -> ${ride.destination}`,
+      boardingPoint,
+      droppingPoint,
+      route: `${boardingPoint} -> ${droppingPoint}`,
       passengerName: String(req.body.passengerName || "Guest Rider").trim(),
       passengerPhone,
       emergencyContactName: emergency.emergencyContactName,
@@ -1015,8 +1118,11 @@ app.post("/api/rides/:id/requests", async (req, res) => {
       luggageSize: req.body?.luggageSize || ride.luggageSpace || "ENOUGH_SPACE",
       seatNumbers,
       seatsRequested,
+      totalAmount: totalAmountInr,
       totalAmountInr,
       boarded: false,
+      pickupPin,
+      payment,
       status,
       createdAt,
     };
@@ -1032,7 +1138,11 @@ app.post("/api/rides/:id/requests", async (req, res) => {
       luggageSize: booking.luggageSize,
       seatNumbers,
       seatsRequested,
+      totalAmount: totalAmountInr,
+      boardingPoint,
+      droppingPoint,
       totalAmountInr,
+      payment,
       status,
       createdAt,
     });
@@ -1096,8 +1206,32 @@ app.post("/api/rides/:rideId/requests/:requestId/decision", async (req, res) => 
       }
     }
 
-    if (reqItem) reqItem.status = decision;
-    if (booking) booking.status = decision;
+    const settledAt = new Date().toISOString();
+    const updatePaymentForDecision = (existingPayment, paidFallback) => {
+      if (!existingPayment) return undefined;
+      if (decision === "APPROVED") {
+        return { ...existingPayment, status: "PAID_100_ADVANCE", refundAmount: 0 };
+      }
+      return {
+        ...existingPayment,
+        status: "REFUNDED_100",
+        refundAmount: Number(existingPayment.amountPaid ?? paidFallback ?? 0),
+        settledAt,
+      };
+    };
+
+    if (reqItem) {
+      reqItem.status = decision;
+      if (reqItem.payment) {
+        reqItem.payment = updatePaymentForDecision(reqItem.payment, reqItem.totalAmountInr);
+      }
+    }
+    if (booking) {
+      booking.status = decision;
+      if (booking.payment) {
+        booking.payment = updatePaymentForDecision(booking.payment, booking.totalAmountInr);
+      }
+    }
     writeDb(db);
     return {
       httpStatus: 200,
@@ -1118,15 +1252,28 @@ app.post("/api/requests/:requestId/cancel", (req, res) => {
     return res.status(400).json({ error: "Booking is already cancelled" });
   }
 
-  const wasApproved = booking.status === "APPROVED";
+  const wasApproved = booking.status === "APPROVED" || booking.status === "CONFIRMED";
+  const cancelledAt = new Date().toISOString();
   booking.status = "CANCELLED";
   booking.boarded = false;
-  booking.cancelledAt = new Date().toISOString();
+  booking.cancelledAt = cancelledAt;
+  if (booking.payment) {
+    const paid = Number(booking.payment.amountPaid ?? booking.totalAmountInr ?? 0);
+    booking.payment = {
+      ...booking.payment,
+      status: "REFUNDED_100",
+      refundAmount: paid,
+      settledAt: cancelledAt,
+    };
+  }
 
   const ride = db.rides.find((item) => item.id === booking.rideId);
   if (ride) {
     const rideReq = (ride.requests || []).find((q) => q.id === booking.id);
-    if (rideReq) rideReq.status = "CANCELLED";
+    if (rideReq) {
+      rideReq.status = "CANCELLED";
+      if (booking.payment) rideReq.payment = booking.payment;
+    }
   }
   if (ride && wasApproved) {
     if (Array.isArray(ride.seatMap) && Array.isArray(booking.seatNumbers) && booking.seatNumbers.length > 0) {
@@ -1164,9 +1311,21 @@ app.post("/api/requests/:requestId/complete", (req, res) => {
   }
 
   const parsedRating = Number(req.body?.rating);
+  const completedAt = new Date().toISOString();
   booking.status = "COMPLETED";
   booking.boarded = true;
-  booking.completedAt = new Date().toISOString();
+  booking.completedAt = completedAt;
+  if (
+    booking.payment &&
+    booking.payment.status !== "REFUNDED_100" &&
+    booking.payment.status !== "FORFEITED_NO_REFUND"
+  ) {
+    booking.payment = {
+      ...booking.payment,
+      status: "RELEASED_TO_DRIVER",
+      settledAt: booking.payment.settledAt || completedAt,
+    };
+  }
   booking.rating =
     Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
       ? parsedRating
@@ -1174,8 +1333,151 @@ app.post("/api/requests/:requestId/complete", (req, res) => {
   booking.completionNote =
     typeof req.body?.note === "string" ? req.body.note.trim() : "";
 
+  const ride = db.rides.find((item) => item.id === booking.rideId);
+  if (ride) {
+    const rideReq = (ride.requests || []).find((q) => q.id === booking.id);
+    if (rideReq) {
+      rideReq.status = "COMPLETED";
+      if (booking.payment) rideReq.payment = booking.payment;
+    }
+  }
+
   writeDb(db);
   res.json({ booking });
+});
+
+app.post("/api/requests/:requestId/verify-boarding", async (req, res) => {
+  const cleanPin = String(req.body?.pin || "").trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    return res.status(400).json({ error: "Enter the passenger's 4-digit Pickup PIN." });
+  }
+
+  const outcome = await withDbTransaction(() => {
+    const db = readDb();
+    const booking = (db.requests || []).find((r) => r.id === req.params.requestId);
+    if (!booking) {
+      return { httpStatus: 404, body: { error: "Booking not found." } };
+    }
+
+    const currentStatus = String(booking.status || "").toUpperCase();
+    if (["CANCELLED", "CANCELED", "DECLINED", "DRIVER_NO_SHOW", "PASSENGER_NO_SHOW"].includes(currentStatus)) {
+      return { httpStatus: 400, body: { error: "This booking can no longer be boarded." } };
+    }
+    if (String(booking.pickupPin || "") !== cleanPin) {
+      return { httpStatus: 400, body: { error: "Invalid 4-digit Pickup PIN." } };
+    }
+
+    const boardedAt = new Date().toISOString();
+    booking.status = "BOARDED";
+    booking.boarded = true;
+    booking.boardedAt = boardedAt;
+    booking.payment = {
+      ...(booking.payment || {
+        orderId: `pay_100_${Date.now()}`,
+        method: "UPI",
+        advancePercent: 100,
+        amountPaid: Number(booking.totalAmountInr || 0),
+        refundAmount: 0,
+      }),
+      status: "RELEASED_TO_DRIVER",
+      settledAt: boardedAt,
+    };
+
+    const ride = (db.rides || []).find((item) => item.id === booking.rideId);
+    if (ride) {
+      const rideReq = (ride.requests || []).find((q) => q.id === booking.id);
+      if (rideReq) {
+        rideReq.status = "BOARDED";
+        rideReq.boarded = true;
+        rideReq.payment = booking.payment;
+      }
+    }
+
+    writeDb(db);
+    return { httpStatus: 200, body: { ok: true, request: booking, booking, ride } };
+  });
+
+  res.status(outcome.httpStatus).json(outcome.body);
+});
+
+app.post("/api/requests/:requestId/no-show", async (req, res) => {
+  const party = String(req.body?.party || "").toUpperCase();
+  if (party !== "DRIVER" && party !== "PASSENGER") {
+    return res.status(400).json({ error: "Specify party as DRIVER or PASSENGER." });
+  }
+
+  const outcome = await withDbTransaction(() => {
+    const db = readDb();
+    const booking = (db.requests || []).find((r) => r.id === req.params.requestId);
+    if (!booking) {
+      return { httpStatus: 404, body: { error: "Booking not found." } };
+    }
+
+    const currentStatus = String(booking.status || "").toUpperCase();
+    if (booking.boarded || currentStatus === "BOARDED" || currentStatus === "COMPLETED") {
+      return { httpStatus: 400, body: { error: "Cannot record a no-show after passenger has boarded." } };
+    }
+    if (["CANCELLED", "CANCELED", "DRIVER_NO_SHOW", "PASSENGER_NO_SHOW"].includes(currentStatus)) {
+      return { httpStatus: 400, body: { error: "This booking is already settled or cancelled." } };
+    }
+
+    const settledAt = new Date().toISOString();
+    const paid = Number(booking.payment?.amountPaid ?? booking.totalAmountInr ?? 0);
+    const wasSeatHeld = currentStatus === "APPROVED" || currentStatus === "CONFIRMED";
+
+    if (party === "DRIVER") {
+      booking.status = "DRIVER_NO_SHOW";
+      booking.boarded = false;
+      booking.settledAt = settledAt;
+      booking.payment = {
+        ...(booking.payment || { orderId: `pay_100_${Date.now()}`, method: "UPI", advancePercent: 100, amountPaid: paid }),
+        status: "REFUNDED_100",
+        refundAmount: paid,
+        settledAt,
+      };
+    } else {
+      booking.status = "PASSENGER_NO_SHOW";
+      booking.boarded = false;
+      booking.settledAt = settledAt;
+      booking.payment = {
+        ...(booking.payment || { orderId: `pay_100_${Date.now()}`, method: "UPI", advancePercent: 100, amountPaid: paid }),
+        status: "FORFEITED_NO_REFUND",
+        refundAmount: 0,
+        settledAt,
+      };
+    }
+
+    const ride = (db.rides || []).find((item) => item.id === booking.rideId);
+    if (ride) {
+      const rideReq = (ride.requests || []).find((q) => q.id === booking.id);
+      if (rideReq) {
+        rideReq.status = booking.status;
+        rideReq.payment = booking.payment;
+      }
+      if (party === "DRIVER" && wasSeatHeld) {
+        if (Array.isArray(ride.seatMap) && Array.isArray(booking.seatNumbers) && booking.seatNumbers.length > 0) {
+          const allSeats = ride.seatMap.flatMap((row) => row.seats);
+          for (const code of booking.seatNumbers) {
+            const seat = allSeats.find((s) => s.code === code);
+            if (seat) {
+              seat.status = "AVAILABLE";
+              seat.occupantGender = null;
+            }
+          }
+          ride.seatsLeft = allSeats.filter((s) => s.status !== "SOLD").length;
+          ride.seatsAvailable = ride.seatsLeft;
+        } else {
+          ride.seatsLeft = Number(ride.seatsLeft ?? ride.seatsAvailable ?? 0) + Number(booking.seatsRequested || 1);
+          ride.seatsAvailable = ride.seatsLeft;
+        }
+      }
+    }
+
+    writeDb(db);
+    return { httpStatus: 200, body: { ok: true, request: booking, booking, ride } };
+  });
+
+  res.status(outcome.httpStatus).json(outcome.body);
 });
 
 // Admin overview endpoint
@@ -1222,12 +1524,23 @@ app.get("/api/me/trips", (req, res) => {
       ...booking,
       origin: booking.origin || ride?.origin || (routeParts[0] || "").trim(),
       destination: booking.destination || ride?.destination || (routeParts[1] || "").trim(),
+      boardingPoint: booking.boardingPoint || booking.origin || ride?.origin || (routeParts[0] || "").trim(),
+      droppingPoint: booking.droppingPoint || booking.destination || ride?.destination || (routeParts[1] || "").trim(),
+      departureAt: ride?.departureAt || "",
       departureDate: ride?.departureDate || "",
       departureTime: ride?.departureTime || "Scheduled",
       carCompany: ride?.carCompany || "",
       carModel: ride?.carModel || "",
+      carName:
+        ride?.carName ||
+        [ride?.carCompany, ride?.carModel].filter(Boolean).join(" ").trim(),
       vehicleNumber: ride?.vehicleNumber || "",
-      vehicleLabel: ride?.vehicleLabel || "Shared Vehicle",
+      vehicleType: ride?.vehicleType || "",
+      vehicleLabel:
+        ride?.carName ||
+        [ride?.carCompany, ride?.carModel].filter(Boolean).join(" ").trim() ||
+        ride?.vehicleLabel ||
+        "Shared Vehicle",
       rideMode: ride?.rideMode || "FUEL_TOLL_SPLIT",
       amountInr: ride?.amountInr || 0,
       luggageSpace: ride?.luggageSpace || "ENOUGH_SPACE",
@@ -1242,15 +1555,23 @@ app.get("/api/me/trips", (req, res) => {
 
   const upcomingRides = enrichedTrips.filter((t) => {
     const status = String(t.status || "").toUpperCase();
-    return status !== "COMPLETED" && status !== "BOARDED";
+    return ![
+      "COMPLETED",
+      "CANCELLED",
+      "CANCELED",
+      "DECLINED",
+      "DRIVER_NO_SHOW",
+      "PASSENGER_NO_SHOW",
+    ].includes(status);
   });
   const pastTrips = enrichedTrips.filter((t) => {
     const status = String(t.status || "").toUpperCase();
     const isCancelled =
       status === "CANCELLED" || status === "CANCELED" || Boolean(t.cancelledAt);
-    const didBoard =
-      Boolean(t.boarded) || status === "BOARDED" || status === "COMPLETED";
-    return isCancelled || didBoard;
+    const isCompleted = status === "COMPLETED";
+    const isNoShow =
+      status === "DRIVER_NO_SHOW" || status === "PASSENGER_NO_SHOW";
+    return isCancelled || isCompleted || isNoShow;
   });
 
   res.json({
